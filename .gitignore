@@ -1,3 +1,4 @@
 fslc
+test_runner
 *.o
 *.dSYM/

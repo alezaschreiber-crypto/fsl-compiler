@@ -1,12 +1,18 @@
 CC = cc
 CFLAGS = -std=c11 -Wall -Wextra -g
 
-SRC = src/main.c
+LIB_SRC = src/file_util.c
 
-fslc: $(SRC)
-	$(CC) $(CFLAGS) -o fslc $(SRC)
+fslc: src/main.c $(LIB_SRC)
+	$(CC) $(CFLAGS) -o fslc src/main.c $(LIB_SRC)
+
+test_runner: tests/test_main.c $(LIB_SRC)
+	$(CC) $(CFLAGS) -Isrc -o test_runner tests/test_main.c $(LIB_SRC)
+
+test: test_runner
+	./test_runner
 
 clean:
-	rm -f fslc
+	rm -f fslc test_runner
 
-.PHONY: clean
+.PHONY: test clean
