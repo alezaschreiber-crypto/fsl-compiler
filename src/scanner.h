@@ -1,0 +1,41 @@
+#ifndef SCANNER_H
+#define SCANNER_H
+
+typedef enum {
+    /* Single-character tokens. */
+    TOKEN_LEFT_BRACE, TOKEN_RIGHT_BRACE,
+    TOKEN_LEFT_PAREN, TOKEN_RIGHT_PAREN,
+    TOKEN_SEMICOLON, TOKEN_COLON,
+    TOKEN_PLUS, TOKEN_MINUS,
+    /* One or two character tokens. */
+    TOKEN_DOT_DOT,
+    TOKEN_EQUAL, TOKEN_EQUAL_EQUAL,
+    TOKEN_BANG, TOKEN_BANG_EQUAL,
+    TOKEN_LESS, TOKEN_LESS_EQUAL,
+    TOKEN_GREATER, TOKEN_GREATER_EQUAL,
+    TOKEN_AND_AND, TOKEN_OR_OR,
+
+    TOKEN_ERROR,
+    TOKEN_EOF
+} TokenType;
+
+typedef struct {
+    TokenType type;
+    const char *start; /* points into the source text (or an error message) */
+    int length;
+    int line;
+} Token;
+
+typedef struct {
+    const char *start;   /* first character of the token being scanned */
+    const char *current; /* character about to be examined */
+    int line;
+} Scanner;
+
+/* Prepares `scanner` to scan `source`, which must outlive the scanner. */
+void scanner_init(Scanner *scanner, const char *source);
+
+/* Returns the next token. At the end of input it keeps returning TOKEN_EOF. */
+Token scanner_next(Scanner *scanner);
+
+#endif

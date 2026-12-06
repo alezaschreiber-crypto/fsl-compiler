@@ -1,7 +1,7 @@
 CC = cc
 CFLAGS = -std=c11 -Wall -Wextra -g
 
-LIB_SRC = src/file_util.c
+LIB_SRC = src/file_util.c src/scanner.c
 
 fslc: src/main.c $(LIB_SRC)
 	$(CC) $(CFLAGS) -o fslc src/main.c $(LIB_SRC)
