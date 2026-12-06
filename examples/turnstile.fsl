@@ -1,0 +1,5 @@
+make
+./fslc turnstile.fsl        # should print the program back
+./fslc                      # should print usage, exit code 64
+./fslc nothere.fsl          # should print an error, exit code 74
+echo $?                     # shows the exit code of the last command
