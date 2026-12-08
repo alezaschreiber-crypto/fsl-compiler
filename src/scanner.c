@@ -2,7 +2,7 @@
 #include <string.h>
 
 #include "scanner.h"
-
+#include <stddef.h>
 void scanner_init(Scanner *scanner, const char *source) {
     scanner->start = source;
     scanner->current = source;
@@ -75,6 +75,68 @@ static void skip_whitespace(Scanner *scanner) {
         }
     }
 }
+static bool is_digit(char c) {
+    return c >= '0' && c <= '9';
+}
+
+static bool is_alpha(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+typedef struct {
+    const char *text;
+    TokenType type;
+} Keyword;
+
+static const Keyword keywords[] = {
+    {"machine", TOKEN_MACHINE}, {"reg", TOKEN_REG},
+    {"bool", TOKEN_BOOL},       {"on", TOKEN_ON},
+    {"if", TOKEN_IF},           {"else", TOKEN_ELSE},
+    {"run", TOKEN_RUN},         {"repeat", TOKEN_REPEAT},
+    {"assert", TOKEN_ASSERT},   {"final", TOKEN_FINAL},
+    {"match", TOKEN_MATCH},     {"true", TOKEN_TRUE},
+    {"false", TOKEN_FALSE},
+};
+
+/* Returns the keyword type for the current lexeme, or TOKEN_IDENTIFIER. */
+static TokenType identifier_type(const Scanner *scanner) {
+    size_t length = (size_t)(scanner->current - scanner->start);
+    for (size_t i = 0; i < sizeof(keywords) / sizeof(keywords[0]); i++) {
+        if (strlen(keywords[i].text) == length &&
+            strncmp(scanner->start, keywords[i].text, length) == 0) {
+            return keywords[i].type;
+        }
+    }
+    return TOKEN_IDENTIFIER;
+}
+
+static Token identifier(Scanner *scanner) {
+    while (is_alpha(peek(scanner)) || is_digit(peek(scanner))) {
+        advance(scanner);
+    }
+    return make_token(scanner, identifier_type(scanner));
+}
+
+/* FSL numbers are whole numbers only. */
+static Token number(Scanner *scanner) {
+    while (is_digit(peek(scanner))) {
+        advance(scanner);
+    }
+    return make_token(scanner, TOKEN_NUMBER);
+}
+
+/* The opening quote is already consumed. The token includes both quotes. */
+static Token string(Scanner *scanner) {
+    while (peek(scanner) != '"' && peek(scanner) != '\n' &&
+           !is_at_end(scanner)) {
+        advance(scanner);
+    }
+    if (peek(scanner) != '"') {
+        return error_token(scanner, "Unterminated string.");
+    }
+    advance(scanner); /* the closing quote */
+    return make_token(scanner, TOKEN_STRING);
+}
 
 Token scanner_next(Scanner *scanner) {
     skip_whitespace(scanner);
@@ -85,6 +147,8 @@ Token scanner_next(Scanner *scanner) {
     }
 
     char c = advance(scanner);
+    if (is_alpha(c)) return identifier(scanner);
+    if (is_digit(c)) return number(scanner);
     switch (c) {
         case '{': return make_token(scanner, TOKEN_LEFT_BRACE);
         case '}': return make_token(scanner, TOKEN_RIGHT_BRACE);
@@ -115,6 +179,7 @@ Token scanner_next(Scanner *scanner) {
         case '|':
             if (match(scanner, '|')) return make_token(scanner, TOKEN_OR_OR);
             return error_token(scanner, "Unexpected '|'; did you mean '||'?");
+        case '"': return string(scanner);
     }
 
     return error_token(scanner, "Unexpected character.");

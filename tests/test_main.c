@@ -132,6 +132,55 @@ static void test_scanner_unknown_character_is_an_error(void) {
     scanner_init(&scanner, "@");
     CHECK(scanner_next(&scanner).type == TOKEN_ERROR);
 }
+static void test_scanner_keywords(void) {
+    TokenType expected[] = {
+        TOKEN_MACHINE, TOKEN_REG, TOKEN_BOOL, TOKEN_ON, TOKEN_IF,
+        TOKEN_ELSE, TOKEN_RUN, TOKEN_REPEAT, TOKEN_ASSERT, TOKEN_FINAL,
+        TOKEN_MATCH, TOKEN_TRUE, TOKEN_FALSE
+    };
+    check_token_types(
+        "machine reg bool on if else run repeat assert final match true false",
+        expected, 13);
+}
+
+static void test_scanner_identifier_that_starts_like_a_keyword(void) {
+    TokenType expected[] = {TOKEN_IDENTIFIER, TOKEN_IDENTIFIER, TOKEN_IDENTIFIER};
+    check_token_types("regs onward run2", expected, 3);
+}
+
+static void test_scanner_identifier_lexeme(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "credit_2");
+    Token token = scanner_next(&scanner);
+    CHECK(token.type == TOKEN_IDENTIFIER);
+    CHECK(token.length == 8);
+    CHECK(strncmp(token.start, "credit_2", 8) == 0);
+}
+
+static void test_scanner_range_is_number_dotdot_number(void) {
+    TokenType expected[] = {TOKEN_NUMBER, TOKEN_DOT_DOT, TOKEN_NUMBER};
+    check_token_types("0..3", expected, 3);
+}
+
+static void test_scanner_string_includes_quotes(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "\"ccp\"");
+    Token token = scanner_next(&scanner);
+    CHECK(token.type == TOKEN_STRING);
+    CHECK(token.length == 5);
+}
+
+static void test_scanner_unterminated_string_is_an_error(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "\"ccp");
+    CHECK(scanner_next(&scanner).type == TOKEN_ERROR);
+}
+
+static void test_scanner_unterminated_string_stops_at_newline(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "\"cc\nrun");
+    CHECK(scanner_next(&scanner).type == TOKEN_ERROR);
+}
 
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
@@ -144,6 +193,15 @@ int main(void) {
     RUN_TEST(test_scanner_skips_comments_and_counts_lines);
     RUN_TEST(test_scanner_lone_ampersand_is_an_error);
     RUN_TEST(test_scanner_unknown_character_is_an_error);
+
+    RUN_TEST(test_scanner_keywords);
+    RUN_TEST(test_scanner_identifier_that_starts_like_a_keyword);
+    RUN_TEST(test_scanner_identifier_lexeme);
+    RUN_TEST(test_scanner_range_is_number_dotdot_number);
+    RUN_TEST(test_scanner_string_includes_quotes);
+    RUN_TEST(test_scanner_unterminated_string_is_an_error);
+    RUN_TEST(test_scanner_unterminated_string_stops_at_newline);
+
 
     printf("\n%d checks, %d failed\n", checks_run, checks_failed);
     return checks_failed == 0 ? 0 : 1;
