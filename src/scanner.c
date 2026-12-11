@@ -3,6 +3,7 @@
 
 #include "scanner.h"
 #include <stddef.h>
+
 void scanner_init(Scanner *scanner, const char *source) {
     scanner->start = source;
     scanner->current = source;
@@ -139,17 +140,17 @@ static Token string(Scanner *scanner) {
 }
 
 Token scanner_next(Scanner *scanner) {
-    skip_whitespace(scanner);
-    scanner->start = scanner->current;
+    skip_whitespace(scanner); //skip any whitespace
+    scanner->start = scanner->current; //mark where the new token starts
 
     if (is_at_end(scanner)) {
         return make_token(scanner, TOKEN_EOF);
     }
 
-    char c = advance(scanner);
-    if (is_alpha(c)) return identifier(scanner);
-    if (is_digit(c)) return number(scanner);
-    switch (c) {
+    char c = advance(scanner); //reads the next character
+    if (is_alpha(c)) return identifier(scanner); //if alpha, scans until it hits a non-alpha
+    if (is_digit(c)) return number(scanner); //if digit, scan until it hits non-digit
+    switch (c) { //a single character symbol becomes a token right away
         case '{': return make_token(scanner, TOKEN_LEFT_BRACE);
         case '}': return make_token(scanner, TOKEN_RIGHT_BRACE);
         case '(': return make_token(scanner, TOKEN_LEFT_PAREN);
@@ -158,29 +159,51 @@ Token scanner_next(Scanner *scanner) {
         case ':': return make_token(scanner, TOKEN_COLON);
         case '+': return make_token(scanner, TOKEN_PLUS);
         case '-': return make_token(scanner, TOKEN_MINUS);
-        case '.':
+        case '.': //moves on only if followed by a second dot
             if (match(scanner, '.')) return make_token(scanner, TOKEN_DOT_DOT);
             return error_token(scanner, "Unexpected '.'; did you mean '..'?");
-        case '=':
-            return make_token(scanner,
+        case '=': //checks if = or ==
+            return make_token(scanner, 
                 match(scanner, '=') ? TOKEN_EQUAL_EQUAL : TOKEN_EQUAL);
-        case '!':
+        case '!': //checks if ! or !=
             return make_token(scanner,
                 match(scanner, '=') ? TOKEN_BANG_EQUAL : TOKEN_BANG);
-        case '<':
+        case '<': //checks if < or <=
             return make_token(scanner,
                 match(scanner, '=') ? TOKEN_LESS_EQUAL : TOKEN_LESS);
-        case '>':
+        case '>': // > or ?=
             return make_token(scanner,
                 match(scanner, '=') ? TOKEN_GREATER_EQUAL : TOKEN_GREATER);
-        case '&':
+        case '&': //only processes if &&
             if (match(scanner, '&')) return make_token(scanner, TOKEN_AND_AND);
             return error_token(scanner, "Unexpected '&'; did you mean '&&'?");
-        case '|':
+        case '|': //only processes if ||
             if (match(scanner, '|')) return make_token(scanner, TOKEN_OR_OR);
             return error_token(scanner, "Unexpected '|'; did you mean '||'?");
-        case '"': return string(scanner);
+        case '"': return string(scanner); //if string, use string functino to consume entire string
     }
 
     return error_token(scanner, "Unexpected character.");
+}
+
+Token scanner_pattern(Scanner *scanner) {
+    skip_whitespace(scanner);
+    scanner->start = scanner->current;
+
+    if (peek(scanner) != '/') {
+        return error_token(scanner, "Expected '/' to start a pattern.");
+    }
+    advance(scanner); /* the opening slash */
+
+    /* Inside a pattern, characters like . | * + ? are ordinary text here.
+     * They are interpreted later by the regex parser. */
+    while (peek(scanner) != '/' && peek(scanner) != '\n' &&
+           !is_at_end(scanner)) {
+        advance(scanner);
+    }
+    if (peek(scanner) != '/') {
+        return error_token(scanner, "Unterminated pattern; expected closing '/'.");
+    }
+    advance(scanner); /* the closing slash */
+    return make_token(scanner, TOKEN_PATTERN);
 }

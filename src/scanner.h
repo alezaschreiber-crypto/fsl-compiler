@@ -16,7 +16,7 @@ typedef enum {
     TOKEN_AND_AND, TOKEN_OR_OR,
 
         /* Literals. */
-    TOKEN_IDENTIFIER, TOKEN_NUMBER, TOKEN_STRING,
+    TOKEN_IDENTIFIER, TOKEN_NUMBER, TOKEN_STRING, TOKEN_PATTERN,
     /* Keywords. */
     TOKEN_MACHINE, TOKEN_REG, TOKEN_BOOL, TOKEN_ON,
     TOKEN_IF, TOKEN_ELSE, TOKEN_RUN, TOKEN_REPEAT,
@@ -45,5 +45,13 @@ void scanner_init(Scanner *scanner, const char *source);
 
 /* Returns the next token. At the end of input it keeps returning TOKEN_EOF. */
 Token scanner_next(Scanner *scanner);
+
+/*
+ * Call right after the parser has consumed `match NAME`. Skips whitespace,
+ * expects '/', and returns everything up to the closing '/' (both slashes
+ * included) as one TOKEN_PATTERN. Returns TOKEN_ERROR if the opening '/'
+ * is missing or the closing '/' isn't found on the same line.
+ */
+Token scanner_pattern(Scanner *scanner);
 
 #endif

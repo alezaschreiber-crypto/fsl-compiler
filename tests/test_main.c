@@ -181,6 +181,68 @@ static void test_scanner_unterminated_string_stops_at_newline(void) {
     scanner_init(&scanner, "\"cc\nrun");
     CHECK(scanner_next(&scanner).type == TOKEN_ERROR);
 }
+static void test_scanner_pattern_includes_slashes(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "/.*abc/");
+    Token token = scanner_pattern(&scanner);
+    CHECK(token.type == TOKEN_PATTERN);
+    CHECK(token.length == 7);
+    CHECK(strncmp(token.start, "/.*abc/", 7) == 0);
+}
+
+static void test_scanner_pattern_with_alternation(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "/a|b/");
+    Token token = scanner_pattern(&scanner);
+    CHECK(token.type == TOKEN_PATTERN);
+    CHECK(token.length == 5);
+}
+
+static void test_scanner_pattern_with_groups_and_quantifiers(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "/(ab)+c?/");
+    Token token = scanner_pattern(&scanner);
+    CHECK(token.type == TOKEN_PATTERN);
+    CHECK(token.length == 9);
+}
+
+static void test_scanner_pattern_skips_leading_whitespace(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "   /ab/");
+    Token token = scanner_pattern(&scanner);
+    CHECK(token.type == TOKEN_PATTERN);
+    CHECK(token.length == 4);
+}
+
+static void test_scanner_pattern_missing_closing_slash_is_an_error(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "/abc");
+    CHECK(scanner_pattern(&scanner).type == TOKEN_ERROR);
+}
+
+static void test_scanner_pattern_newline_inside_is_an_error(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "/ab\ncd/");
+    CHECK(scanner_pattern(&scanner).type == TOKEN_ERROR);
+}
+
+static void test_scanner_pattern_missing_opening_slash_is_an_error(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "abc/");
+    CHECK(scanner_pattern(&scanner).type == TOKEN_ERROR);
+}
+
+/* Mimics what the parser will do: scan `match NAME`, then ask for a
+ * pattern, then go back to normal scanning. */
+static void test_scanner_match_declaration_flow(void) {
+    Scanner scanner;
+    scanner_init(&scanner, "match code /.*abc/ on");
+
+    CHECK(scanner_next(&scanner).type == TOKEN_MATCH);
+    CHECK(scanner_next(&scanner).type == TOKEN_IDENTIFIER);
+    CHECK(scanner_pattern(&scanner).type == TOKEN_PATTERN);
+    CHECK(scanner_next(&scanner).type == TOKEN_ON);
+}
 
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
@@ -201,6 +263,15 @@ int main(void) {
     RUN_TEST(test_scanner_string_includes_quotes);
     RUN_TEST(test_scanner_unterminated_string_is_an_error);
     RUN_TEST(test_scanner_unterminated_string_stops_at_newline);
+    
+    RUN_TEST(test_scanner_pattern_includes_slashes);
+    RUN_TEST(test_scanner_pattern_with_alternation);
+    RUN_TEST(test_scanner_pattern_with_groups_and_quantifiers);
+    RUN_TEST(test_scanner_pattern_skips_leading_whitespace);
+    RUN_TEST(test_scanner_pattern_missing_closing_slash_is_an_error);
+    RUN_TEST(test_scanner_pattern_newline_inside_is_an_error);
+    RUN_TEST(test_scanner_pattern_missing_opening_slash_is_an_error);
+    RUN_TEST(test_scanner_match_declaration_flow);
 
 
     printf("\n%d checks, %d failed\n", checks_run, checks_failed);
