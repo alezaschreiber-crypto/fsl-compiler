@@ -1,5 +1,15 @@
-make
-./fslc turnstile.fsl        # should print the program back
-./fslc                      # should print usage, exit code 64
-./fslc nothere.fsl          # should print an error, exit code 74
-echo $?                     # shows the exit code of the last command
+machine turnstile
+
+reg credit : 0..1 = 0
+reg locked : bool = true
+
+on c {
+  if credit == 1 { locked = false; credit = 0 }
+  else { credit = credit + 1 }
+}
+
+on p {
+  locked = true
+}
+
+run "ccp"

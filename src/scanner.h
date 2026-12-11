@@ -1,5 +1,6 @@
 #ifndef SCANNER_H
 #define SCANNER_H
+#include <stdio.h>
 
 typedef enum {
     /* Single-character tokens. */
@@ -53,5 +54,16 @@ Token scanner_next(Scanner *scanner);
  * is missing or the closing '/' isn't found on the same line.
  */
 Token scanner_pattern(Scanner *scanner);
+
+/* Returns a short readable name for a token type, such as "NUMBER". */
+const char *token_type_name(TokenType type);
+
+/*
+ * Debugging aid: scans all of `source` and prints one line per token to
+ * `out`, in the form  line  TYPE  'lexeme'.  Switches to pattern scanning
+ * after `match NAME`, the way the parser will. Returns the number of
+ * error tokens found.
+ */
+int scanner_dump_tokens(const char *source, FILE *out);
 
 #endif
