@@ -3,6 +3,7 @@
 #include <string.h>
 #include "scanner.h"
 #include "file_util.h"
+#include "ast.h"
 
 static int checks_run = 0;
 static int checks_failed = 0;
@@ -362,6 +363,201 @@ static void test_scanner_windows_line_endings_count_one_line_each(void) {
     CHECK(token.type == TOKEN_IDENTIFIER);
     CHECK(token.line == 2);
 }
+/* ---- AST construction ---- */
+
+static void test_ast_binary_expression_holds_its_parts(void) {
+    /* credit + 1 */
+    Expr *sum = expr_binary(OP_ADD, expr_register("credit", 6, 8),
+                            expr_number(1, 8), 8);
+    CHECK(sum != NULL);
+    if (sum != NULL) {
+        CHECK(sum->kind == EXPR_BINARY);
+        CHECK(sum->op == OP_ADD);
+        CHECK(sum->line == 8);
+        CHECK(sum->left->kind == EXPR_REGISTER);
+        CHECK(strcmp(sum->left->name, "credit") == 0);
+        CHECK(sum->right->kind == EXPR_NUMBER);
+        CHECK(sum->right->number == 1);
+    }
+    expr_free(sum);
+}
+
+static void test_ast_register_name_is_copied_with_given_length(void) {
+    Expr *expr = expr_register("creditXYZ", 6, 1);
+    CHECK(expr != NULL);
+    if (expr != NULL) {
+        CHECK(strcmp(expr->name, "credit") == 0);
+    }
+    expr_free(expr);
+}
+
+static void test_ast_unary_expression_keeps_operand_in_left(void) {
+    Expr *not_locked = expr_unary(OP_NOT, expr_register("locked", 6, 2), 2);
+    CHECK(not_locked != NULL);
+    if (not_locked != NULL) {
+        CHECK(not_locked->kind == EXPR_UNARY);
+        CHECK(not_locked->op == OP_NOT);
+        CHECK(not_locked->left->kind == EXPR_REGISTER);
+        CHECK(not_locked->right == NULL);
+    }
+    expr_free(not_locked);
+}
+
+static void test_ast_bool_and_number_literals(void) {
+    Expr *yes = expr_bool(true, 1);
+    Expr *five = expr_number(5, 1);
+    CHECK(yes != NULL && yes->kind == EXPR_BOOL && yes->boolean == true);
+    CHECK(five != NULL && five->kind == EXPR_NUMBER && five->number == 5);
+    expr_free(yes);
+    expr_free(five);
+}
+
+static void test_ast_assignment_statement(void) {
+    Stmt *stmt = stmt_assign("locked", 6, expr_bool(true, 12), 12);
+    CHECK(stmt != NULL);
+    if (stmt != NULL) {
+        CHECK(stmt->kind == STMT_ASSIGN);
+        CHECK(strcmp(stmt->target, "locked") == 0);
+        CHECK(stmt->value->kind == EXPR_BOOL);
+        CHECK(stmt->next == NULL);
+    }
+    stmt_free(stmt);
+}
+
+static void test_ast_if_statement_with_else_and_chained_statements(void) {
+    Stmt *then_part = stmt_assign("a", 1, expr_number(1, 3), 3);
+    Stmt *else_part = stmt_assign("b", 1, expr_number(2, 4), 4);
+    Stmt *if_stmt = stmt_if(expr_bool(true, 2), then_part, else_part, 2);
+    CHECK(if_stmt != NULL);
+    if (if_stmt != NULL) {
+        /* a second statement after the if, in the same block */
+        if_stmt->next = stmt_assign("c", 1, expr_number(3, 5), 5);
+        CHECK(if_stmt->kind == STMT_IF);
+        CHECK(strcmp(if_stmt->then_branch->target, "a") == 0);
+        CHECK(strcmp(if_stmt->else_branch->target, "b") == 0);
+        CHECK(if_stmt->next != NULL);
+    }
+    stmt_free(if_stmt);  /* frees the whole tree, including `next` */
+}
+
+static void test_ast_if_without_else_has_null_else_branch(void) {
+    Stmt *if_stmt = stmt_if(expr_bool(false, 1),
+                            stmt_assign("a", 1, expr_number(0, 1), 1),
+                            NULL, 1);
+    CHECK(if_stmt != NULL);
+    if (if_stmt != NULL) {
+        CHECK(if_stmt->else_branch == NULL);
+    }
+    stmt_free(if_stmt);
+}
+
+static void test_ast_register_declarations(void) {
+    Decl *credit = decl_number_reg("credit", 6, 0, 1, 0, 3);
+    Decl *locked = decl_bool_reg("locked", 6, true, 4);
+    CHECK(credit != NULL && locked != NULL);
+    if (credit != NULL && locked != NULL) {
+        CHECK(credit->kind == DECL_REG);
+        CHECK(!credit->is_bool);
+        CHECK(credit->low == 0 && credit->high == 1);
+        CHECK(locked->is_bool);
+        CHECK(locked->initial == 1);
+        credit->next = locked;
+        CHECK(credit->next->line == 4);
+    }
+    decl_free(credit);  /* frees both */
+}
+
+static void test_ast_match_declaration_stores_pattern_text(void) {
+    /* the caller passes the text between the slashes */
+    Decl *decl = decl_match("code", 4, ".*abc", 5, 6);
+    CHECK(decl != NULL);
+    if (decl != NULL) {
+        CHECK(decl->kind == DECL_MATCH);
+        CHECK(strcmp(decl->name, "code") == 0);
+        CHECK(strcmp(decl->pattern, ".*abc") == 0);
+    }
+    decl_free(decl);
+}
+
+static void test_ast_handler_keeps_letter_text_and_body(void) {
+    Handler *handler = handler_new(
+        "p", 1, stmt_assign("locked", 6, expr_bool(true, 12), 12), 11);
+    CHECK(handler != NULL);
+    if (handler != NULL) {
+        CHECK(strcmp(handler->letter, "p") == 0);
+        CHECK(handler->body != NULL);
+        CHECK(handler->line == 11);
+    }
+    handler_free(handler);
+}
+
+static void test_ast_run_items_can_nest_repeats(void) {
+    /* "c" repeat 2 { "cp" } "p" */
+    RunItem *first = run_string("c", 1, 1);
+    RunItem *repeat = run_repeat(2, run_string("cp", 2, 1), 1);
+    RunItem *last = run_string("p", 1, 1);
+    CHECK(first != NULL && repeat != NULL && last != NULL);
+    if (first != NULL && repeat != NULL && last != NULL) {
+        first->next = repeat;
+        repeat->next = last;
+        CHECK(first->next->kind == RUN_REPEAT);
+        CHECK(first->next->count == 2);
+        CHECK(strcmp(first->next->body->text, "cp") == 0);
+        CHECK(strcmp(first->next->next->text, "p") == 0);
+    }
+    run_free(first);
+}
+
+static void test_ast_assertion_holds_expression(void) {
+    Assertion *assertion = assertion_new(
+        expr_binary(OP_EQ, expr_register("locked", 6, 16),
+                    expr_bool(true, 16), 16), 16);
+    CHECK(assertion != NULL);
+    if (assertion != NULL) {
+        CHECK(assertion->expr->kind == EXPR_BINARY);
+        CHECK(assertion->line == 16);
+    }
+    assertion_free(assertion);
+}
+
+static void test_ast_program_init_is_empty_and_free_is_safe(void) {
+    Program program;
+    program_init(&program);
+    CHECK(program.machine_name == NULL);
+    CHECK(program.decls == NULL);
+    CHECK(program.handlers == NULL);
+    CHECK(!program.has_run);
+    program_free(&program);  /* freeing an empty program must not crash */
+}
+
+static void test_ast_program_free_releases_all_parts(void) {
+    Program program;
+    program_init(&program);
+    program.machine_name = malloc(5);
+    if (program.machine_name != NULL) {
+        strcpy(program.machine_name, "demo");
+    }
+    program.decls = decl_bool_reg("x", 1, false, 2);
+    program.handlers = handler_new("a", 1, NULL, 3);
+    program.has_run = true;
+    program.run = run_string("a", 1, 4);
+    program.asserts = assertion_new(expr_bool(true, 5), 5);
+
+    CHECK(program.decls != NULL && program.handlers != NULL);
+    CHECK(program.run != NULL && program.asserts != NULL);
+    program_free(&program);
+    CHECK(program.decls == NULL);  /* program_free resets the struct */
+}
+
+static void test_ast_freeing_null_is_safe(void) {
+    expr_free(NULL);
+    stmt_free(NULL);
+    decl_free(NULL);
+    handler_free(NULL);
+    run_free(NULL);
+    assertion_free(NULL);
+    CHECK(1);  /* reaching here means none of them crashed */
+}
 
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
@@ -406,6 +602,21 @@ int main(void) {
     RUN_TEST(test_scanner_only_comments_and_whitespace_gives_eof);
     RUN_TEST(test_scanner_digits_then_letters_are_two_tokens);
     RUN_TEST(test_scanner_windows_line_endings_count_one_line_each);
+    RUN_TEST(test_ast_binary_expression_holds_its_parts);
+    RUN_TEST(test_ast_register_name_is_copied_with_given_length);
+    RUN_TEST(test_ast_unary_expression_keeps_operand_in_left);
+    RUN_TEST(test_ast_bool_and_number_literals);
+    RUN_TEST(test_ast_assignment_statement);
+    RUN_TEST(test_ast_if_statement_with_else_and_chained_statements);
+    RUN_TEST(test_ast_if_without_else_has_null_else_branch);
+    RUN_TEST(test_ast_register_declarations);
+    RUN_TEST(test_ast_match_declaration_stores_pattern_text);
+    RUN_TEST(test_ast_handler_keeps_letter_text_and_body);
+    RUN_TEST(test_ast_run_items_can_nest_repeats);
+    RUN_TEST(test_ast_assertion_holds_expression);
+    RUN_TEST(test_ast_program_init_is_empty_and_free_is_safe);
+    RUN_TEST(test_ast_program_free_releases_all_parts);
+    RUN_TEST(test_ast_freeing_null_is_safe);
 
 
     printf("\n%d checks, %d failed\n", checks_run, checks_failed);
