@@ -4,6 +4,7 @@
 #include "scanner.h"
 #include "file_util.h"
 #include "ast.h"
+#include "parser.h"
 
 static int checks_run = 0;
 static int checks_failed = 0;
@@ -558,6 +559,111 @@ static void test_ast_freeing_null_is_safe(void) {
     assertion_free(NULL);
     CHECK(1);  /* reaching here means none of them crashed */
 }
+/* ---- parser helpers ---- */
+
+static void test_parser_init_reads_first_token(void) {
+    Parser parser;
+    parser_init(&parser, "machine turnstile");
+    CHECK(parser.current.type == TOKEN_MACHINE);
+    CHECK(!parser.had_error);
+}
+
+static void test_parser_advance_moves_current_and_previous(void) {
+    Parser parser;
+    parser_init(&parser, "machine turnstile");
+    parser_advance(&parser);
+    CHECK(parser.previous.type == TOKEN_MACHINE);
+    CHECK(parser.current.type == TOKEN_IDENTIFIER);
+}
+
+static void test_parser_check_does_not_consume(void) {
+    Parser parser;
+    parser_init(&parser, "reg x");
+    CHECK(parser_check(&parser, TOKEN_REG));
+    CHECK(parser_check(&parser, TOKEN_REG));
+    CHECK(!parser_check(&parser, TOKEN_ON));
+}
+
+static void test_parser_match_consumes_only_on_success(void) {
+    Parser parser;
+    parser_init(&parser, "reg x");
+    CHECK(!parser_match(&parser, TOKEN_ON));
+    CHECK(parser.current.type == TOKEN_REG);
+    CHECK(parser_match(&parser, TOKEN_REG));
+    CHECK(parser.current.type == TOKEN_IDENTIFIER);
+}
+
+static void test_parser_consume_succeeds_on_expected_token(void) {
+    Parser parser;
+    parser_init(&parser, "reg x");
+    CHECK(parser_consume(&parser, TOKEN_REG, "Expect 'reg'."));
+    CHECK(!parser.had_error);
+}
+
+static void test_parser_consume_reports_error_with_line(void) {
+    Parser parser;
+    parser_init(&parser, "\n\nx");
+    CHECK(!parser_consume(&parser, TOKEN_REG, "Expect 'reg'."));
+    CHECK(parser.had_error);
+    CHECK(parser.error_line == 3);
+    CHECK(strcmp(parser.error_message, "Expect 'reg'.") == 0);
+}
+
+static void test_parser_keeps_only_the_first_error(void) {
+    Parser parser;
+    parser_init(&parser, "x");
+    parser_error_at_current(&parser, "first");
+    parser_error_at_current(&parser, "second");
+    CHECK(parser.had_error);
+    CHECK(strcmp(parser.error_message, "first") == 0);
+}
+
+static void test_parser_error_at_previous_uses_previous_line(void) {
+    Parser parser;
+    parser_init(&parser, "reg\nx");
+    parser_advance(&parser);  /* previous is `reg` on line 1 */
+    parser_error_at_previous(&parser, "bad");
+    CHECK(parser.error_line == 1);
+}
+
+static void test_parser_reports_scanner_errors(void) {
+    Parser parser;
+    parser_init(&parser, "reg @ x");
+    /* `@` is a scanner error; init already skipped past `reg`'s successor */
+    parser_advance(&parser);
+    CHECK(parser.had_error);
+    CHECK(parser.current.type == TOKEN_IDENTIFIER);
+}
+
+static void test_parser_print_error_formats_line_and_message(void) {
+    Parser parser;
+    parser_init(&parser, "x");
+    parser_error_at_current(&parser, "oops");
+
+    FILE *file = tmpfile();
+    CHECK(file != NULL);
+    if (file != NULL) {
+        char text[100];
+        parser_print_error(&parser, file);
+        rewind(file);
+        size_t length = fread(text, 1, sizeof(text) - 1, file);
+        text[length] = '\0';
+        CHECK(strcmp(text, "line 1: oops\n") == 0);
+        fclose(file);
+    }
+}
+
+static void test_parser_print_error_prints_nothing_when_no_error(void) {
+    Parser parser;
+    parser_init(&parser, "x");
+    FILE *file = tmpfile();
+    CHECK(file != NULL);
+    if (file != NULL) {
+        parser_print_error(&parser, file);
+        CHECK(ftell(file) == 0);
+        fclose(file);
+    }
+}
 
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
@@ -617,6 +723,18 @@ int main(void) {
     RUN_TEST(test_ast_program_init_is_empty_and_free_is_safe);
     RUN_TEST(test_ast_program_free_releases_all_parts);
     RUN_TEST(test_ast_freeing_null_is_safe);
+
+    RUN_TEST(test_parser_init_reads_first_token);
+    RUN_TEST(test_parser_advance_moves_current_and_previous);
+    RUN_TEST(test_parser_check_does_not_consume);
+    RUN_TEST(test_parser_match_consumes_only_on_success);
+    RUN_TEST(test_parser_consume_succeeds_on_expected_token);
+    RUN_TEST(test_parser_consume_reports_error_with_line);
+    RUN_TEST(test_parser_keeps_only_the_first_error);
+    RUN_TEST(test_parser_error_at_previous_uses_previous_line);
+    RUN_TEST(test_parser_reports_scanner_errors);
+    RUN_TEST(test_parser_print_error_formats_line_and_message);
+    RUN_TEST(test_parser_print_error_prints_nothing_when_no_error);
 
 
     printf("\n%d checks, %d failed\n", checks_run, checks_failed);
