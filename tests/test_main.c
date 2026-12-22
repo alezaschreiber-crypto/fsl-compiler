@@ -913,6 +913,152 @@ static void test_parse_reg_error_keeps_earlier_declarations_freeable(void) {
     CHECK(program.decls != NULL);  /* `a` was parsed before the error */
     program_free(&program);
 }
+/* ---- parsing: expressions ---- */
+
+static Expr *parse_expr_source(const char *source, Parser *parser) {
+    parser_init(parser, source);
+    return parser_parse_expression(parser);
+}
+
+static void test_expr_number_literal(void) {
+    Parser parser;
+    Expr *e = parse_expr_source("42", &parser);
+    CHECK(e != NULL && e->kind == EXPR_NUMBER && e->number == 42);
+    expr_free(e);
+}
+
+static void test_expr_bool_literals(void) {
+    Parser parser;
+    Expr *t = parse_expr_source("true", &parser);
+    CHECK(t != NULL && t->kind == EXPR_BOOL && t->boolean);
+    expr_free(t);
+    Expr *f = parse_expr_source("false", &parser);
+    CHECK(f != NULL && f->kind == EXPR_BOOL && !f->boolean);
+    expr_free(f);
+}
+
+static void test_expr_register_name(void) {
+    Parser parser;
+    Expr *e = parse_expr_source("credit", &parser);
+    CHECK(e != NULL && e->kind == EXPR_REGISTER);
+    if (e != NULL) CHECK(strcmp(e->name, "credit") == 0);
+    expr_free(e);
+}
+
+static void test_expr_addition(void) {
+    Parser parser;
+    Expr *e = parse_expr_source("credit + 1", &parser);
+    CHECK(e != NULL && e->kind == EXPR_BINARY && e->op == OP_ADD);
+    if (e != NULL) {
+        CHECK(e->left->kind == EXPR_REGISTER);
+        CHECK(e->right->kind == EXPR_NUMBER);
+    }
+    expr_free(e);
+}
+
+static void test_expr_multiplication_free_precedence_term_binds_tighter(void) {
+    Parser parser;
+    /* a == b + 1 parses as a == (b + 1) */
+    Expr *e = parse_expr_source("a == b + 1", &parser);
+    CHECK(e != NULL && e->op == OP_EQ);
+    if (e != NULL) CHECK(e->right->op == OP_ADD);
+    expr_free(e);
+}
+
+static void test_expr_and_binds_tighter_than_or(void) {
+    Parser parser;
+    /* a || b && c parses as a || (b && c) */
+    Expr *e = parse_expr_source("a || b && c", &parser);
+    CHECK(e != NULL && e->op == OP_OR);
+    if (e != NULL) CHECK(e->right->op == OP_AND);
+    expr_free(e);
+}
+
+static void test_expr_comparison_binds_tighter_than_and(void) {
+    Parser parser;
+    Expr *e = parse_expr_source("a < 1 && b >= 2", &parser);
+    CHECK(e != NULL && e->op == OP_AND);
+    if (e != NULL) {
+        CHECK(e->left->op == OP_LT);
+        CHECK(e->right->op == OP_GE);
+    }
+    expr_free(e);
+}
+
+static void test_expr_subtraction_is_left_associative(void) {
+    Parser parser;
+    /* a - b - c parses as (a - b) - c */
+    Expr *e = parse_expr_source("a - b - c", &parser);
+    CHECK(e != NULL && e->op == OP_SUB);
+    if (e != NULL) {
+        CHECK(e->left->kind == EXPR_BINARY);
+        CHECK(e->right->kind == EXPR_REGISTER);
+    }
+    expr_free(e);
+}
+
+static void test_expr_parentheses_override_precedence(void) {
+    Parser parser;
+    Expr *e = parse_expr_source("(a + b) == c", &parser);
+    CHECK(e != NULL && e->op == OP_EQ);
+    if (e != NULL) CHECK(e->left->op == OP_ADD);
+    expr_free(e);
+}
+
+static void test_expr_unary_not_and_negation(void) {
+    Parser parser;
+    Expr *e = parse_expr_source("!locked", &parser);
+    CHECK(e != NULL && e->kind == EXPR_UNARY && e->op == OP_NOT);
+    expr_free(e);
+    Expr *n = parse_expr_source("-x", &parser);
+    CHECK(n != NULL && n->kind == EXPR_UNARY && n->op == OP_NEG);
+    expr_free(n);
+}
+
+static void test_expr_unary_binds_tighter_than_binary(void) {
+    Parser parser;
+    /* !a && b parses as (!a) && b */
+    Expr *e = parse_expr_source("!a && b", &parser);
+    CHECK(e != NULL && e->op == OP_AND);
+    if (e != NULL) CHECK(e->left->kind == EXPR_UNARY);
+    expr_free(e);
+}
+
+static void test_expr_stops_before_unrelated_token(void) {
+    Parser parser;
+    Expr *e = parse_expr_source("a + 1 }", &parser);
+    CHECK(e != NULL);
+    CHECK(parser_check(&parser, TOKEN_RIGHT_BRACE));
+    expr_free(e);
+}
+
+static void test_expr_missing_operand_is_an_error(void) {
+    Parser parser;
+    Expr *e = parse_expr_source("a +", &parser);
+    CHECK(e == NULL);
+    CHECK(parser.had_error);
+    CHECK(strstr(parser.error_message, "Expect an expression") != NULL);
+}
+
+static void test_expr_missing_close_paren_is_an_error(void) {
+    Parser parser;
+    Expr *e = parse_expr_source("(a + 1", &parser);
+    CHECK(e == NULL);
+    CHECK(strstr(parser.error_message, "')'") != NULL);
+}
+
+static void test_expr_empty_is_an_error(void) {
+    Parser parser;
+    CHECK(parse_expr_source("", &parser) == NULL);
+    CHECK(parser.had_error);
+}
+
+static void test_expr_error_reports_line(void) {
+    Parser parser;
+    Expr *e = parse_expr_source("a +\n\n)", &parser);
+    CHECK(e == NULL);
+    CHECK(parser.error_line == 3);
+}
 
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
@@ -1011,6 +1157,24 @@ int main(void) {
     RUN_TEST(test_parse_negative_number_is_a_syntax_error);
     RUN_TEST(test_parse_huge_number_is_rejected);
     RUN_TEST(test_parse_reg_error_keeps_earlier_declarations_freeable);
+
+    RUN_TEST(test_expr_number_literal);
+    RUN_TEST(test_expr_bool_literals);
+    RUN_TEST(test_expr_register_name);
+    RUN_TEST(test_expr_addition);
+    RUN_TEST(test_expr_multiplication_free_precedence_term_binds_tighter);
+    RUN_TEST(test_expr_and_binds_tighter_than_or);
+    RUN_TEST(test_expr_comparison_binds_tighter_than_and);
+    RUN_TEST(test_expr_subtraction_is_left_associative);
+    RUN_TEST(test_expr_parentheses_override_precedence);
+    RUN_TEST(test_expr_unary_not_and_negation);
+    RUN_TEST(test_expr_unary_binds_tighter_than_binary);
+    RUN_TEST(test_expr_stops_before_unrelated_token);
+    RUN_TEST(test_expr_missing_operand_is_an_error);
+    RUN_TEST(test_expr_missing_close_paren_is_an_error);
+    RUN_TEST(test_expr_empty_is_an_error);
+    RUN_TEST(test_expr_error_reports_line);
+
 
 
     printf("\n%d checks, %d failed\n", checks_run, checks_failed);

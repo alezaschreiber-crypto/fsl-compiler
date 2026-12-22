@@ -56,4 +56,10 @@ void parser_print_error(const Parser *parser, FILE *out);
  * parser_print_error.
  */
 bool parser_parse_program(Parser *parser, Program *program);
+
+/* Parses one expression starting at the current token. Returns the tree,
+ * or NULL after recording an error. The caller owns the result and must
+ * call expr_free on it. */
+Expr *parser_parse_expression(Parser *parser);
+
 #endif

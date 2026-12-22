@@ -206,7 +206,135 @@ static void parse_reg_declaration(Parser *parser, Program *program) { //called w
     }
     append_decl(program, decl); //append it 
 }
+/*-Expressions--------------------------------------------------*/
+typedef enum {
+    PREC_NONE,
+    PREC_OR,
+    PREC_AND,
+    PREC_EQUALITY,
+    PREC_COMPARISON,
+    PREC_TERM,
+    PREC_UNARY
+} Precedence;
 
+/* Returns the binary operator for `type` and sets *prec to its
+ * precedence, or returns false if `type` is not a binary operator. */
+static bool binary_operator(TokenType type, Operator *op, Precedence *prec) {
+    switch (type) {
+        case TOKEN_OR_OR:         *op = OP_OR;  *prec = PREC_OR;         return true;
+        case TOKEN_AND_AND:       *op = OP_AND; *prec = PREC_AND;        return true;
+        case TOKEN_EQUAL_EQUAL:   *op = OP_EQ;  *prec = PREC_EQUALITY;   return true;
+        case TOKEN_BANG_EQUAL:    *op = OP_NE;  *prec = PREC_EQUALITY;   return true;
+        case TOKEN_LESS:          *op = OP_LT;  *prec = PREC_COMPARISON; return true;
+        case TOKEN_LESS_EQUAL:    *op = OP_LE;  *prec = PREC_COMPARISON; return true;
+        case TOKEN_GREATER:       *op = OP_GT;  *prec = PREC_COMPARISON; return true;
+        case TOKEN_GREATER_EQUAL: *op = OP_GE;  *prec = PREC_COMPARISON; return true;
+        case TOKEN_PLUS:          *op = OP_ADD; *prec = PREC_TERM;       return true;
+        case TOKEN_MINUS:         *op = OP_SUB; *prec = PREC_TERM;       return true;
+        default: return false;
+    }
+}
+
+static Expr *parse_precedence(Parser *parser, Precedence min_prec);
+
+/* Number, true/false, register name, or ( expression ). */
+static Expr *parse_primary(Parser *parser) {
+    if (parser_match(parser, TOKEN_NUMBER)) {
+        int line = parser->previous.line;
+        int value = 0;
+        for (int i = 0; i < parser->previous.length; i++) {
+            value = value * 10 + (parser->previous.start[i] - '0'); //converting to int
+            if (value > MAX_NUMBER_LITERAL) {
+                parser_error_at_previous(parser, "Number is too large.");
+                return NULL;
+            }
+        }
+        Expr *expr = expr_number(value, line);
+        if (expr == NULL) parser_error_at_previous(parser, "Out of memory.");
+        return expr;
+    }
+    if (parser_match(parser, TOKEN_TRUE) || parser_match(parser, TOKEN_FALSE)) {
+        bool value = parser->previous.type == TOKEN_TRUE;
+        Expr *expr = expr_bool(value, parser->previous.line);
+        if (expr == NULL) parser_error_at_previous(parser, "Out of memory.");
+        return expr;
+    }
+    if (parser_match(parser, TOKEN_IDENTIFIER)) {
+        Expr *expr = expr_register(parser->previous.start,
+                                   parser->previous.length,
+                                   parser->previous.line);
+        if (expr == NULL) parser_error_at_previous(parser, "Out of memory.");
+        return expr;
+    }
+    if (parser_match(parser, TOKEN_LEFT_PAREN)) {
+        Expr *inner = parse_precedence(parser, PREC_OR);
+        if (inner == NULL) {
+            return NULL;
+        }
+        if (!parser_consume(parser, TOKEN_RIGHT_PAREN,
+                            "Expect ')' after expression.")) {
+            expr_free(inner);
+            return NULL;
+        }
+        return inner;
+    }
+    parser_error_at_current(parser, "Expect an expression.");
+    return NULL;
+}
+
+/* Prefix operators: ! and unary -. They bind tighter than any binary one. */
+static Expr *parse_unary(Parser *parser) {
+    if (parser_match(parser, TOKEN_BANG) || parser_match(parser, TOKEN_MINUS)) {
+        Operator op = parser->previous.type == TOKEN_BANG ? OP_NOT : OP_NEG;
+        int line = parser->previous.line;
+        Expr *operand = parse_unary(parser);
+        if (operand == NULL) {
+            return NULL;
+        }
+        Expr *expr = expr_unary(op, operand, line);
+        if (expr == NULL) parser_error_at_previous(parser, "Out of memory.");
+        return expr;
+    }
+    return parse_primary(parser); //after parsing !! or -, return to primary
+}
+
+/* Parses an expression whose binary operators all have precedence of at
+ * least `min_prec`. */
+static Expr *parse_precedence(Parser *parser, Precedence min_prec) { //Pratt algorithm
+    Expr *left = parse_unary(parser);
+    if (left == NULL) {
+        return NULL;
+    }
+
+    for (;;) {
+        Operator op;
+        Precedence prec;
+        if (!binary_operator(parser->current.type, &op, &prec) ||
+            prec < min_prec) {
+            break;
+        }
+        parser_advance(parser);  /* the operator */
+        int line = parser->previous.line;
+
+        /* +1 makes operators left-associative: the right side may only
+         * contain operators that bind tighter. */
+        Expr *right = parse_precedence(parser, (Precedence)(prec + 1));
+        if (right == NULL) {
+            expr_free(left);
+            return NULL;
+        }
+        left = expr_binary(op, left, right, line);
+        if (left == NULL) {
+            parser_error_at_previous(parser, "Out of memory.");
+            return NULL;
+        }
+    }
+    return left;
+}
+
+Expr *parser_parse_expression(Parser *parser) {
+    return parse_precedence(parser, PREC_OR);
+}
 /*
  * Parses one top-level item. Later steps add cases here for `reg`,
  * `match`, `on`, `run` and `assert`. Every case must consume at least
