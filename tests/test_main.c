@@ -749,6 +749,171 @@ static void test_parse_scanner_error_before_machine_fails(void) {
     CHECK(parser.error_line == 1);
     program_free(&program);
 }
+/* ---- parsing: reg declarations ---- */
+
+static void test_parse_turnstile_registers(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\n"
+                       "reg credit : 0..1 = 0\n"
+                       "reg locked : bool = true\n", &parser, &program));
+    Decl *credit = program.decls;
+    CHECK(credit != NULL);
+    if (credit != NULL) {
+        CHECK(credit->kind == DECL_REG);
+        CHECK(strcmp(credit->name, "credit") == 0);
+        CHECK(!credit->is_bool);
+        CHECK(credit->low == 0 && credit->high == 1 && credit->initial == 0);
+        CHECK(credit->line == 2);
+
+        Decl *locked = credit->next;
+        CHECK(locked != NULL);
+        if (locked != NULL) {
+            CHECK(strcmp(locked->name, "locked") == 0);
+            CHECK(locked->is_bool);
+            CHECK(locked->initial == 1);
+            CHECK(locked->line == 3);
+            CHECK(locked->next == NULL);
+        }
+    }
+    program_free(&program);
+}
+
+static void test_parse_bool_register_false(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nreg door : bool = false", &parser, &program));
+    CHECK(program.decls != NULL && program.decls->initial == 0);
+    program_free(&program);
+}
+
+static void test_parse_register_range_and_initial_value(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nreg n : 2..9 = 5", &parser, &program));
+    if (program.decls != NULL) {
+        CHECK(program.decls->low == 2);
+        CHECK(program.decls->high == 9);
+        CHECK(program.decls->initial == 5);
+    }
+    program_free(&program);
+}
+
+static void test_parse_range_without_spaces_or_with_spaces(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nreg a:0..3=0\nreg b : 0 .. 3 = 0",
+                       &parser, &program));
+    CHECK(program.decls != NULL && program.decls->next != NULL);
+    program_free(&program);
+}
+
+static void test_parse_out_of_range_initial_is_left_for_semantic_check(void) {
+    Parser parser;
+    Program program;
+    /* Shape is valid; the range check belongs to Phase 3. */
+    CHECK(parse_source("machine t\nreg n : 0..3 = 9", &parser, &program));
+    program_free(&program);
+}
+
+static void test_parse_reg_missing_name(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg : bool = true", &parser, &program));
+    CHECK(parser.error_line == 2);
+    CHECK(strstr(parser.error_message, "register name") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_reg_keyword_is_not_a_register_name(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg on : bool = true", &parser, &program));
+    program_free(&program);
+}
+
+static void test_parse_reg_missing_colon(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg x bool = true", &parser, &program));
+    CHECK(strstr(parser.error_message, "':'") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_reg_missing_type(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg x : = 0", &parser, &program));
+    CHECK(strstr(parser.error_message, "LOW..HIGH") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_reg_missing_dotdot(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg x : 0 3 = 0", &parser, &program));
+    CHECK(strstr(parser.error_message, "'..'") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_reg_missing_equals(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg x : 0..3 0", &parser, &program));
+    CHECK(strstr(parser.error_message, "'='") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_reg_missing_initial_value(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg x : 0..3 =", &parser, &program));
+    CHECK(strstr(parser.error_message, "initial value") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_bool_register_needs_true_or_false(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg x : bool = 1", &parser, &program));
+    CHECK(parser.error_line == 2);
+    CHECK(strstr(parser.error_message, "'true' or 'false'") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_number_register_rejects_true_as_initial(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg x : 0..3 = true", &parser, &program));
+    CHECK(parser.error_line == 2);
+    program_free(&program);
+}
+
+static void test_parse_negative_number_is_a_syntax_error(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg x : -1..3 = 0", &parser, &program));
+    program_free(&program);
+}
+
+static void test_parse_huge_number_is_rejected(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg x : 0..99999999999999999999 = 0",
+                        &parser, &program));
+    CHECK(strstr(parser.error_message, "too large") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_reg_error_keeps_earlier_declarations_freeable(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nreg a : bool = true\nreg b : oops",
+                        &parser, &program));
+    CHECK(program.decls != NULL);  /* `a` was parsed before the error */
+    program_free(&program);
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -828,6 +993,24 @@ int main(void) {
     RUN_TEST(test_parse_keyword_is_not_a_machine_name);
     RUN_TEST(test_parse_second_machine_line_is_an_error);
     RUN_TEST(test_parse_scanner_error_before_machine_fails);
+
+    RUN_TEST(test_parse_turnstile_registers);
+    RUN_TEST(test_parse_bool_register_false);
+    RUN_TEST(test_parse_register_range_and_initial_value);
+    RUN_TEST(test_parse_range_without_spaces_or_with_spaces);
+    RUN_TEST(test_parse_out_of_range_initial_is_left_for_semantic_check);
+    RUN_TEST(test_parse_reg_missing_name);
+    RUN_TEST(test_parse_reg_keyword_is_not_a_register_name);
+    RUN_TEST(test_parse_reg_missing_colon);
+    RUN_TEST(test_parse_reg_missing_type);
+    RUN_TEST(test_parse_reg_missing_dotdot);
+    RUN_TEST(test_parse_reg_missing_equals);
+    RUN_TEST(test_parse_reg_missing_initial_value);
+    RUN_TEST(test_parse_bool_register_needs_true_or_false);
+    RUN_TEST(test_parse_number_register_rejects_true_as_initial);
+    RUN_TEST(test_parse_negative_number_is_a_syntax_error);
+    RUN_TEST(test_parse_huge_number_is_rejected);
+    RUN_TEST(test_parse_reg_error_keeps_earlier_declarations_freeable);
 
 
     printf("\n%d checks, %d failed\n", checks_run, checks_failed);
