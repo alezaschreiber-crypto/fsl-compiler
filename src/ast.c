@@ -6,7 +6,8 @@
 /* ---- helpers ---- */
 
 /* Returns a heap copy of the first `length` characters, or NULL. */
-static char *copy_text(const char *text, int length) {
+char *copy_text(const char *text, int length) { //copies text to store it in tree, like register name
+//(make into real string so strcmp, and its own string so don't have to rely on pointer that might point to a block of memmory that has been freed)  )
     char *copy = malloc((size_t)length + 1);
     if (copy == NULL) {
         return NULL;
@@ -16,7 +17,7 @@ static char *copy_text(const char *text, int length) {
     return copy;
 }
 
-static Expr *new_expr(ExprKind kind, int line) {
+static Expr *new_expr(ExprKind kind, int line) { //to build an expression node
     Expr *expr = calloc(1, sizeof(Expr));
     if (expr != NULL) {
         expr->kind = kind;
@@ -29,8 +30,8 @@ static Expr *new_expr(ExprKind kind, int line) {
 
 Expr *expr_number(int value, int line) {
     Expr *expr = new_expr(EXPR_NUMBER, line);
-    if (expr != NULL) {
-        expr->number = value;
+    if (expr != NULL) { //if allocation succeeded
+        expr->number = value; //store value in number field
     }
     return expr;
 }
@@ -84,9 +85,9 @@ void expr_free(Expr *expr) {
     if (expr == NULL) {
         return;
     }
-    free(expr->name);
-    expr_free(expr->left);
-    expr_free(expr->right);
+    free(expr->name); //copied name
+    expr_free(expr->left); //recursively free left subtree
+    expr_free(expr->right); //right
     free(expr);
 }
 
@@ -292,7 +293,7 @@ void assertion_free(Assertion *assertion) {
 /* ---- program ---- */
 
 void program_init(Program *program) {
-    memset(program, 0, sizeof(*program));
+    memset(program, 0, sizeof(*program)); //sets all fields to 0
 }
 
 void program_free(Program *program) {

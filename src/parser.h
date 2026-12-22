@@ -1,25 +1,59 @@
 #ifndef PARSER_H
 #define PARSER_H
 
+#include <stdbool.h>
 #include <stdio.h>
+
+#include "ast.h"
 #include "scanner.h"
+
+/* Longest error message the parser will store, including the '\0'. */
+#define PARSER_MESSAGE_SIZE 200
 
 typedef struct {
     Scanner scanner;
-    Token current;
-    Token previous;
-    int had_error;
-    int error_line;
-    const char *error_message;
+    Token current;   /* the token being looked at (one token of lookahead) */
+    Token previous;  /* the token most recently consumed */
+    bool had_error;
+    bool panic_mode; /* true after an error, until the parser resynchronizes */
+    int error_line;  /* line of the first error, 0 if none */
+    char error_message[PARSER_MESSAGE_SIZE]; /* text of the first error */
 } Parser;
 
+/* Prepares `parser` to parse `source`, which must outlive the parser,
+ * and reads the first token. */
 void parser_init(Parser *parser, const char *source);
+
+/* Moves to the next token. Scanner error tokens are reported as errors
+ * and skipped, so `current` is never a TOKEN_ERROR afterwards. */
 void parser_advance(Parser *parser);
-int parser_check(const Parser *parser, TokenType type);
-int parser_match(Parser *parser, TokenType type);
-int parser_consume(Parser *parser, TokenType type, const char *message);
+
+/* True if the current token has the given type. Consumes nothing. */
+bool parser_check(const Parser *parser, TokenType type);
+
+/* If the current token has the given type, consumes it and returns true.
+ * Otherwise returns false and consumes nothing. */
+bool parser_match(Parser *parser, TokenType type);
+
+/* Consumes a token of the given type, or reports `message` as an error at
+ * the current token. Returns true on success. */
+bool parser_consume(Parser *parser, TokenType type, const char *message);
+
+/* Records an error at the line of the current / previous token.
+ * Only the first error is kept; later ones are ignored while in panic mode.
+ * Both always set had_error. */
 void parser_error_at_current(Parser *parser, const char *message);
 void parser_error_at_previous(Parser *parser, const char *message);
-void parser_print_error(const Parser *parser, FILE *out);
 
+/* Writes "line N: message" for the first error to `out`.
+ * Does nothing if there was no error. */
+void parser_print_error(const Parser *parser, FILE *out);
+/*
+ * Parses a whole FSL program into `program` (which this function
+ * initializes). Returns true if there were no errors. On failure
+ * `program` may be partly filled; the caller should still call
+ * program_free on it. The first error is available through
+ * parser_print_error.
+ */
+bool parser_parse_program(Parser *parser, Program *program);
 #endif

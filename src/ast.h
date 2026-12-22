@@ -5,15 +5,15 @@
 
 /* ---- Expressions: 1 + credit, !locked, a == 2 && b ---- */
 
-typedef enum {
-    EXPR_NUMBER,    /* 42 */
-    EXPR_BOOL,      /* true, false */
-    EXPR_REGISTER,  /* credit */
+typedef enum { //What kind of node is this? 
+    EXPR_NUMBER,    
+    EXPR_BOOL,      
+    EXPR_REGISTER,  //a name
     EXPR_UNARY,     /* !x, -x */
     EXPR_BINARY     /* x + y, x == y, x && y */
 } ExprKind;
 
-typedef enum {
+typedef enum { //If it's an operator node, which operation? 
     OP_ADD, OP_SUB,
     OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE,
     OP_AND, OP_OR,
@@ -25,9 +25,9 @@ typedef enum {
  * meaningful; the rest are zero/NULL. Unary expressions keep their operand
  * in `left`.
  */
-typedef struct Expr {
+typedef struct Expr { //irrelevant fields are null
     ExprKind kind;
-    int line;
+    int line; //always set, second argument
     int number;            /* EXPR_NUMBER */
     bool boolean;          /* EXPR_BOOL */
     char *name;            /* EXPR_REGISTER (owned copy) */
@@ -38,27 +38,27 @@ typedef struct Expr {
 
 /* ---- Statements: assignments and if/else, kept as linked lists ---- */
 
-typedef enum {
+typedef enum { //if it's a statement, is it assignment or conditional?
     STMT_ASSIGN,  /* credit = credit + 1 */
     STMT_IF       /* if cond { ... } else { ... } */
 } StmtKind;
 
-typedef struct Stmt {
+typedef struct Stmt { 
     StmtKind kind;
     int line;
-    char *target;               /* STMT_ASSIGN: register being assigned */
-    Expr *value;                /* STMT_ASSIGN */
-    Expr *condition;            /* STMT_IF */
-    struct Stmt *then_branch;   /* STMT_IF: first statement, or NULL */
+    char *target;               /* STMT_ASSIGN: name of register being assigned */
+    Expr *value;                /* STMT_ASSIGN, points to an Expr node */
+    Expr *condition;            /* STMT_IF, points to an Expr node */
+    struct Stmt *then_branch;   /* STMT_IF: first statement if condition is true, or NULL */
     struct Stmt *else_branch;   /* STMT_IF: NULL when there is no else */
-    struct Stmt *next;          /* the following statement in the block */
+    struct Stmt *next;          /* the following statement in the block, forms a linked list */
 } Stmt;
 
 /* ---- Declarations: reg and match ---- */
 
-typedef enum {
-    DECL_REG,    /* reg NAME : LOW..HIGH = INITIAL   or   reg NAME : bool = V */
-    DECL_MATCH   /* match NAME /PATTERN/ */
+typedef enum { //for register/variable declarations
+    DECL_REG,    //a normal register you can read and assign
+    DECL_MATCH   // a read-only register for matching a pattern
 } DeclKind;
 
 typedef struct Decl {
@@ -74,7 +74,7 @@ typedef struct Decl {
 
 /* ---- Handlers: on LETTER { ... } ---- */
 
-typedef struct Handler {
+typedef struct Handler { //on c: {...}
     int line;
     char *letter;          /* kept as text so a bad letter can be reported */
     Stmt *body;
@@ -83,7 +83,7 @@ typedef struct Handler {
 
 /* ---- Run line: "ccp" repeat 2 { "cp" } ---- */
 
-typedef enum {
+typedef enum { //for run keyword
     RUN_STRING,
     RUN_REPEAT
 } RunKind;
@@ -102,12 +102,12 @@ typedef struct RunItem {
 typedef struct Assertion {
     int line;
     Expr *expr;
-    struct Assertion *next;
+    struct Assertion *next; //there can be any number of asserts
 } Assertion;
 
 /* ---- The whole program ---- */
 
-typedef struct {
+typedef struct { //root of the whole tree- holds a pointer to the start of each list
     char *machine_name;
     int machine_line;
     Decl *decls;
@@ -147,6 +147,10 @@ RunItem *run_repeat(int count, RunItem *body, int line);
 Assertion *assertion_new(Expr *expr, int line);
 
 void program_init(Program *program);
+
+/* Returns a heap copy of the first `length` characters of `text` as a
+ * null-terminated string, or NULL if allocation fails. */
+char *copy_text(const char *text, int length);
 
 /* Destructors. The list versions free the node and every `next` after it.
  * All of them accept NULL. */

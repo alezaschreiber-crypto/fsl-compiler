@@ -664,7 +664,91 @@ static void test_parser_print_error_prints_nothing_when_no_error(void) {
         fclose(file);
     }
 }
+/* ---- parsing: machine header ---- */
 
+/* Parses `source` into `program`. Returns true if there were no errors.
+ * The caller must call program_free(program). */
+static bool parse_source(const char *source, Parser *parser, Program *program) {
+    parser_init(parser, source);
+    return parser_parse_program(parser, program);
+}
+
+static void test_parse_machine_name_and_line(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine turnstile", &parser, &program));
+    CHECK(program.machine_name != NULL);
+    if (program.machine_name != NULL) {
+        CHECK(strcmp(program.machine_name, "turnstile") == 0);
+    }
+    CHECK(program.machine_line == 1);
+    program_free(&program);
+}
+
+static void test_parse_machine_after_comments_and_blank_lines(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("# my machine\n\nmachine door_2\n", &parser, &program));
+    CHECK(program.machine_line == 3);
+    if (program.machine_name != NULL) {
+        CHECK(strcmp(program.machine_name, "door_2") == 0);
+    }
+    program_free(&program);
+}
+
+static void test_parse_empty_program_is_an_error(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("", &parser, &program));
+    CHECK(parser.error_line == 1);
+    CHECK(strstr(parser.error_message, "machine NAME") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_machine_must_be_first(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("reg x : bool = true\nmachine t", &parser, &program));
+    CHECK(parser.error_line == 1);
+    CHECK(strstr(parser.error_message, "must start with") != NULL);
+    CHECK(program.machine_name == NULL);
+    program_free(&program);
+}
+
+static void test_parse_machine_without_name_is_an_error(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine\n\n5", &parser, &program));
+    CHECK(parser.error_line == 1);  /* the line of `machine` itself */
+    CHECK(strstr(parser.error_message, "machine name") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_keyword_is_not_a_machine_name(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine reg", &parser, &program));
+    CHECK(program.machine_name == NULL);
+    program_free(&program);
+}
+
+static void test_parse_second_machine_line_is_an_error(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine a\nmachine b", &parser, &program));
+    CHECK(parser.error_line == 2);
+    CHECK(strstr(parser.error_message, "Only one 'machine'") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_scanner_error_before_machine_fails(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("@ machine x", &parser, &program));
+    CHECK(parser.had_error);
+    CHECK(parser.error_line == 1);
+    program_free(&program);
+}
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -735,6 +819,15 @@ int main(void) {
     RUN_TEST(test_parser_reports_scanner_errors);
     RUN_TEST(test_parser_print_error_formats_line_and_message);
     RUN_TEST(test_parser_print_error_prints_nothing_when_no_error);
+
+    RUN_TEST(test_parse_machine_name_and_line);
+    RUN_TEST(test_parse_machine_after_comments_and_blank_lines);
+    RUN_TEST(test_parse_empty_program_is_an_error);
+    RUN_TEST(test_parse_machine_must_be_first);
+    RUN_TEST(test_parse_machine_without_name_is_an_error);
+    RUN_TEST(test_parse_keyword_is_not_a_machine_name);
+    RUN_TEST(test_parse_second_machine_line_is_an_error);
+    RUN_TEST(test_parse_scanner_error_before_machine_fails);
 
 
     printf("\n%d checks, %d failed\n", checks_run, checks_failed);
