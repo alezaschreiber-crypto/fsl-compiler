@@ -61,5 +61,11 @@ bool parser_parse_program(Parser *parser, Program *program);
  * or NULL after recording an error. The caller owns the result and must
  * call expr_free on it. */
 Expr *parser_parse_expression(Parser *parser);
-
+/*
+ * Parses a block: '{', zero or more statements, '}'. On success returns true
+ * and stores the first statement in *out (NULL for an empty block); the
+ * caller owns the list and must call stmt_free. On error returns false,
+ * sets *out to NULL, and frees anything already built.
+ */
+bool parser_parse_block(Parser *parser, Stmt **out);
 #endif

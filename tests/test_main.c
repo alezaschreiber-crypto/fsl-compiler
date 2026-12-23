@@ -1059,7 +1059,215 @@ static void test_expr_error_reports_line(void) {
     CHECK(e == NULL);
     CHECK(parser.error_line == 3);
 }
+/* ---- parsing: statements and blocks ---- */
 
+static bool parse_block_source(const char *source, Parser *parser, Stmt **out) {
+    parser_init(parser, source);
+    return parser_parse_block(parser, out);
+}
+
+static void test_block_single_assignment(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(parse_block_source("{ locked = true }", &parser, &block));
+    CHECK(block != NULL);
+    if (block != NULL) {
+        CHECK(block->kind == STMT_ASSIGN);
+        CHECK(strcmp(block->target, "locked") == 0);
+        CHECK(block->value->kind == EXPR_BOOL);
+        CHECK(block->next == NULL);
+    }
+    stmt_free(block);
+}
+
+static void test_block_empty_gives_null_list(void) {
+    Parser parser;
+    Stmt *block = (Stmt *)1;  /* must be overwritten */
+    CHECK(parse_block_source("{ }", &parser, &block));
+    CHECK(block == NULL);
+    CHECK(parse_block_source("{ # nothing here\n }", &parser, &block));
+    CHECK(block == NULL);
+}
+
+static void test_block_statements_separated_by_semicolon(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(parse_block_source("{ a = 1; b = 2 }", &parser, &block));
+    CHECK(block != NULL && block->next != NULL);
+    if (block != NULL && block->next != NULL) {
+        CHECK(strcmp(block->target, "a") == 0);
+        CHECK(strcmp(block->next->target, "b") == 0);
+        CHECK(block->next->next == NULL);
+    }
+    stmt_free(block);
+}
+
+static void test_block_statements_separated_by_newline(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(parse_block_source("{\n  a = 1\n  b = 2\n}", &parser, &block));
+    CHECK(block != NULL && block->next != NULL);
+    stmt_free(block);
+}
+
+static void test_block_extra_semicolons_are_ignored(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(parse_block_source("{ ; a = 1;; b = 2; }", &parser, &block));
+    CHECK(block != NULL && block->next != NULL && block->next->next == NULL);
+    stmt_free(block);
+}
+
+static void test_block_statements_record_their_lines(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(parse_block_source("{\n a = 1\n b = 2\n}", &parser, &block));
+    if (block != NULL && block->next != NULL) {
+        CHECK(block->line == 2);
+        CHECK(block->next->line == 3);
+    }
+    stmt_free(block);
+}
+
+static void test_block_assignment_keeps_full_expression(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(parse_block_source("{ credit = credit + 1 }", &parser, &block));
+    if (block != NULL) {
+        CHECK(block->value->kind == EXPR_BINARY);
+        CHECK(block->value->op == OP_ADD);
+    }
+    stmt_free(block);
+}
+
+static void test_block_turnstile_if_else(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(parse_block_source(
+        "{\n"
+        "  if credit == 1 { locked = false; credit = 0 }\n"
+        "  else { credit = credit + 1 }\n"
+        "}", &parser, &block));
+    CHECK(block != NULL);
+    if (block != NULL) {
+        CHECK(block->kind == STMT_IF);
+        CHECK(block->condition->op == OP_EQ);
+        CHECK(block->then_branch != NULL && block->then_branch->next != NULL);
+        CHECK(strcmp(block->then_branch->target, "locked") == 0);
+        CHECK(strcmp(block->then_branch->next->target, "credit") == 0);
+        CHECK(block->else_branch != NULL);
+        CHECK(strcmp(block->else_branch->target, "credit") == 0);
+        CHECK(block->next == NULL);
+    }
+    stmt_free(block);
+}
+
+static void test_block_if_without_else(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(parse_block_source("{ if a { x = 1 } }", &parser, &block));
+    if (block != NULL) {
+        CHECK(block->kind == STMT_IF);
+        CHECK(block->then_branch != NULL);
+        CHECK(block->else_branch == NULL);
+    }
+    stmt_free(block);
+}
+
+static void test_block_nested_if(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(parse_block_source(
+        "{ if a { if b { x = 1 } else { x = 2 } } }", &parser, &block));
+    if (block != NULL && block->then_branch != NULL) {
+        CHECK(block->then_branch->kind == STMT_IF);
+        CHECK(block->then_branch->else_branch != NULL);
+    }
+    stmt_free(block);
+}
+
+static void test_block_statement_after_if_on_next_line(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(parse_block_source("{ if a { x = 1 }\n y = 2 }", &parser, &block));
+    CHECK(block != NULL && block->next != NULL);
+    stmt_free(block);
+}
+
+static void test_block_missing_separator_is_an_error(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(!parse_block_source("{ a = 1 b = 2 }", &parser, &block));
+    CHECK(block == NULL);
+    CHECK(strstr(parser.error_message, "between statements") != NULL);
+}
+
+static void test_block_statement_after_if_on_same_line_needs_separator(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(!parse_block_source("{ if a { x = 1 } y = 2 }", &parser, &block));
+    CHECK(block == NULL);
+}
+
+static void test_block_missing_open_brace(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(!parse_block_source("a = 1 }", &parser, &block));
+    CHECK(strstr(parser.error_message, "'{'") != NULL);
+}
+
+static void test_block_missing_close_brace(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(!parse_block_source("{ a = 1", &parser, &block));
+    CHECK(block == NULL);
+    CHECK(strstr(parser.error_message, "'}'") != NULL);
+}
+
+static void test_block_assignment_missing_equals(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(!parse_block_source("{ a 1 }", &parser, &block));
+    CHECK(strstr(parser.error_message, "'='") != NULL);
+}
+
+static void test_block_assignment_missing_value_reports_line(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(!parse_block_source("{\n a = 1\n b =\n}", &parser, &block));
+    CHECK(parser.error_line == 4);
+    CHECK(strstr(parser.error_message, "Expect an expression") != NULL);
+}
+
+static void test_block_statement_cannot_start_with_a_number(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(!parse_block_source("{ 5 = 1 }", &parser, &block));
+    CHECK(strstr(parser.error_message, "Expect a statement") != NULL);
+}
+
+static void test_block_if_without_block_is_an_error(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(!parse_block_source("{ if a = 1 }", &parser, &block));
+    CHECK(strstr(parser.error_message, "'{'") != NULL);
+}
+
+static void test_block_else_without_block_is_an_error(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    CHECK(!parse_block_source("{ if a { } else b = 1 }", &parser, &block));
+    CHECK(block == NULL);
+}
+
+static void test_block_error_inside_nested_block_frees_everything(void) {
+    Parser parser;
+    Stmt *block = NULL;
+    /* Run under valgrind: nothing built before the error may leak. */
+    CHECK(!parse_block_source(
+        "{ x = 1; if a { y = 2; z = } }", &parser, &block));
+    CHECK(block == NULL);
+}
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -1174,6 +1382,29 @@ int main(void) {
     RUN_TEST(test_expr_missing_close_paren_is_an_error);
     RUN_TEST(test_expr_empty_is_an_error);
     RUN_TEST(test_expr_error_reports_line);
+
+    RUN_TEST(test_block_single_assignment);
+    RUN_TEST(test_block_empty_gives_null_list);
+    RUN_TEST(test_block_statements_separated_by_semicolon);
+    RUN_TEST(test_block_statements_separated_by_newline);
+    RUN_TEST(test_block_extra_semicolons_are_ignored);
+    RUN_TEST(test_block_statements_record_their_lines);
+    RUN_TEST(test_block_assignment_keeps_full_expression);
+    RUN_TEST(test_block_turnstile_if_else);
+    RUN_TEST(test_block_if_without_else);
+    RUN_TEST(test_block_nested_if);
+    RUN_TEST(test_block_statement_after_if_on_next_line);
+    RUN_TEST(test_block_missing_separator_is_an_error);
+    RUN_TEST(test_block_statement_after_if_on_same_line_needs_separator);
+    RUN_TEST(test_block_missing_open_brace);
+    RUN_TEST(test_block_missing_close_brace);
+    RUN_TEST(test_block_assignment_missing_equals);
+    RUN_TEST(test_block_assignment_missing_value_reports_line);
+    RUN_TEST(test_block_statement_cannot_start_with_a_number);
+    RUN_TEST(test_block_if_without_block_is_an_error);
+    RUN_TEST(test_block_else_without_block_is_an_error);
+    RUN_TEST(test_block_error_inside_nested_block_frees_everything);
+
 
 
 

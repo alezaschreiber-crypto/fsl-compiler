@@ -335,6 +335,124 @@ static Expr *parse_precedence(Parser *parser, Precedence min_prec) { //Pratt alg
 Expr *parser_parse_expression(Parser *parser) {
     return parse_precedence(parser, PREC_OR);
 }
+/* ---- statements --------------------------- */
+
+static Stmt *parse_statement(Parser *parser);
+
+/* True if the current token may legally follow a finished statement:
+ * a ';', the end of the block or file, or anything on a later line. */
+static bool statement_has_ended(const Parser *parser) {
+    return parser_check(parser, TOKEN_SEMICOLON) ||
+           parser_check(parser, TOKEN_RIGHT_BRACE) ||
+           parser_check(parser, TOKEN_EOF) ||
+           parser->current.line > parser->previous.line;
+}
+
+/* NAME = expression   (the NAME token has just been consumed) */
+static Stmt *parse_assignment(Parser *parser) {
+    Token name = parser->previous;
+
+    if (!parser_consume(parser, TOKEN_EQUAL,
+                        "Expect '=' after the register name.")) {
+        return NULL;
+    }
+    Expr *value = parser_parse_expression(parser);
+    if (value == NULL) {
+        return NULL;
+    }
+    Stmt *stmt = stmt_assign(name.start, name.length, value, name.line);
+    if (stmt == NULL) {
+        parser_error_at_previous(parser, "Out of memory.");
+    }
+    return stmt;
+}
+
+/* if condition block [else block]   (`if` has just been consumed) */
+static Stmt *parse_if(Parser *parser) {
+    int line = parser->previous.line;
+
+    Expr *condition = parser_parse_expression(parser);
+    if (condition == NULL) {
+        return NULL;
+    }
+
+    Stmt *then_branch = NULL;
+    if (!parser_parse_block(parser, &then_branch)) {
+        expr_free(condition);
+        return NULL;
+    }
+
+    Stmt *else_branch = NULL;
+    if (parser_match(parser, TOKEN_ELSE)) {
+        if (!parser_parse_block(parser, &else_branch)) {
+            expr_free(condition);
+            stmt_free(then_branch);
+            return NULL;
+        }
+    }
+
+    /* stmt_if takes ownership of all three, even if it fails. */
+    Stmt *stmt = stmt_if(condition, then_branch, else_branch, line);
+    if (stmt == NULL) {
+        parser_error_at_previous(parser, "Out of memory.");
+    }
+    return stmt;
+}
+
+static Stmt *parse_statement(Parser *parser) {
+    if (parser_match(parser, TOKEN_IF)) {
+        return parse_if(parser);
+    }
+    if (parser_match(parser, TOKEN_IDENTIFIER)) {
+        return parse_assignment(parser);
+    }
+    parser_error_at_current(parser,
+                            "Expect a statement (an assignment or 'if').");
+    return NULL;
+}
+
+bool parser_parse_block(Parser *parser, Stmt **out) {
+    *out = NULL;
+    if (!parser_consume(parser, TOKEN_LEFT_BRACE,
+                        "Expect '{' to start a block.")) {
+        return false;
+    }
+
+    Stmt *head = NULL;
+    Stmt *last = NULL;
+    while (!parser_check(parser, TOKEN_RIGHT_BRACE) &&
+           !parser_check(parser, TOKEN_EOF)) {
+        if (parser_match(parser, TOKEN_SEMICOLON)) {
+            continue;  /* extra or leading semicolons are harmless */
+        }
+        Stmt *stmt = parse_statement(parser);
+        if (stmt == NULL) {
+            stmt_free(head);
+            return false;
+        }
+        if (last == NULL) {
+            head = stmt;
+        } else {
+            last->next = stmt;
+        }
+        last = stmt;
+
+        if (!statement_has_ended(parser)) {
+            parser_error_at_current(
+                parser, "Expect ';' or a new line between statements.");
+            stmt_free(head);
+            return false;
+        }
+    }
+
+    if (!parser_consume(parser, TOKEN_RIGHT_BRACE,
+                        "Expect '}' to end the block.")) {
+        stmt_free(head);
+        return false;
+    }
+    *out = head;
+    return true;
+}
 /*
  * Parses one top-level item. Later steps add cases here for `reg`,
  * `match`, `on`, `run` and `assert`. Every case must consume at least
