@@ -1497,6 +1497,332 @@ static void test_parse_handler_error_keeps_earlier_handlers_freeable(void) {
     CHECK(program.handlers != NULL);  /* `a` was parsed before the error */
     program_free(&program);           /* run under valgrind: no leaks */
 }
+static void test_parse_run_handout_repeat_example(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nrun \"c\" repeat 2 { \"cp\" } \"p\"",
+                       &parser, &program));
+    RunItem *first = program.run;
+    CHECK(first != NULL && first->kind == RUN_STRING);
+    RunItem *repeat = first != NULL ? first->next : NULL;
+    CHECK(repeat != NULL && repeat->kind == RUN_REPEAT && repeat->count == 2);
+    if (repeat != NULL) {
+        CHECK(repeat->body != NULL && strcmp(repeat->body->text, "cp") == 0);
+        CHECK(repeat->next != NULL && strcmp(repeat->next->text, "p") == 0);
+    }
+    program_free(&program);
+}
+
+static void test_parse_run_repeat_needs_at_least_one_item(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nrun repeat 2 { }", &parser, &program));
+    CHECK(strstr(parser.error_message, "repeat") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_run_repeat_missing_count(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nrun repeat { \"a\" }", &parser, &program));
+    CHECK(strstr(parser.error_message, "number after") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_run_repeat_missing_open_brace(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nrun repeat 2 \"a\"", &parser, &program));
+    CHECK(strstr(parser.error_message, "'{'") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_run_repeat_count_too_large(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nrun repeat 99999999999 { \"a\" }",
+                        &parser, &program));
+    CHECK(strstr(parser.error_message, "too large") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_run_stray_token_inside_repeat(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nrun repeat 2 { \"a\" x }",
+                        &parser, &program));
+    CHECK(strstr(parser.error_message, "repeat body") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_complete_turnstile_program(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source(
+        "machine turnstile\n"
+        "reg credit : 0..1 = 0\n"
+        "reg locked : bool = true\n"
+        "on c {\n"
+        "  if credit == 1 { locked = false; credit = 0 }\n"
+        "  else { credit = credit + 1 }\n"
+        "}\n"
+        "on p {\n"
+        "  locked = true\n"
+        "}\n"
+        "run \"ccp\"\n", &parser, &program));
+    CHECK(program.decls != NULL && program.decls->next != NULL);
+    CHECK(program.handlers != NULL && program.handlers->next != NULL);
+    CHECK(program.has_run);
+    CHECK(program.run != NULL && strcmp(program.run->text, "ccp") == 0);
+    program_free(&program);
+}
+static void test_parse_run_scanner_error_does_not_leak_items(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nrun \"a\" @ \"b\"", &parser, &program));
+    CHECK(strstr(parser.error_message, "Unexpected") != NULL);
+    program_free(&program);  /* run under valgrind: must report no leaks */
+}
+/* ---- parsing: assert ---- */
+
+static void test_parse_assert_final_expression(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nassert final locked == true",
+                       &parser, &program));
+    Assertion *a = program.asserts;
+    CHECK(a != NULL);
+    if (a != NULL) {
+        CHECK(a->line == 2);
+        CHECK(a->expr->kind == EXPR_BINARY);
+        CHECK(a->expr->op == OP_EQ);
+        CHECK(strcmp(a->expr->left->name, "locked") == 0);
+        CHECK(a->expr->right->kind == EXPR_BOOL);
+        CHECK(a->next == NULL);
+    }
+    program_free(&program);
+}
+
+static void test_parse_asserts_stay_in_source_order(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source(
+        "machine t\nassert final a\nassert final b\nassert final c",
+        &parser, &program));
+    Assertion *a = program.asserts;
+    CHECK(a != NULL && a->line == 2 && strcmp(a->expr->name, "a") == 0);
+    a = a != NULL ? a->next : NULL;
+    CHECK(a != NULL && a->line == 3 && strcmp(a->expr->name, "b") == 0);
+    a = a != NULL ? a->next : NULL;
+    CHECK(a != NULL && a->line == 4 && strcmp(a->expr->name, "c") == 0);
+    program_free(&program);
+}
+
+static void test_parse_assert_with_complex_expression(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nassert final credit == 0 && !locked",
+                       &parser, &program));
+    CHECK(program.asserts != NULL);
+    if (program.asserts != NULL) {
+        CHECK(program.asserts->expr->op == OP_AND);
+        CHECK(program.asserts->expr->right->kind == EXPR_UNARY);
+    }
+    program_free(&program);
+}
+
+static void test_parse_assert_may_come_before_and_after_run(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source(
+        "machine t\nassert final a\nrun \"c\"\nassert final b",
+        &parser, &program));
+    CHECK(program.has_run);
+    CHECK(program.asserts != NULL && program.asserts->next != NULL);
+    program_free(&program);
+}
+
+static void test_parse_assert_ends_before_next_item(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nassert final a\non c { }",
+                       &parser, &program));
+    CHECK(program.asserts != NULL);
+    CHECK(program.handlers != NULL);
+    program_free(&program);
+}
+
+static void test_parse_assert_missing_final(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nassert x == 1", &parser, &program));
+    CHECK(parser.error_line == 2);
+    CHECK(strstr(parser.error_message, "'final'") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_assert_missing_expression(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nassert final", &parser, &program));
+    CHECK(strstr(parser.error_message, "Expect an expression") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_assert_error_keeps_earlier_assertions_freeable(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nassert final a\nassert final +",
+                        &parser, &program));
+    CHECK(program.asserts != NULL);  /* the first one was parsed */
+    program_free(&program);          /* run under valgrind: no leaks */
+}
+
+/* ---- parsing: match declarations ---- */
+
+static void test_parse_match_declaration(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nmatch code /.*abc/", &parser, &program));
+    Decl *d = program.decls;
+    CHECK(d != NULL);
+    if (d != NULL) {
+        CHECK(d->kind == DECL_MATCH);
+        CHECK(strcmp(d->name, "code") == 0);
+        CHECK(strcmp(d->pattern, ".*abc") == 0);  /* no slashes */
+        CHECK(d->line == 2);
+        CHECK(d->next == NULL);
+    }
+    program_free(&program);
+}
+
+static void test_parse_match_resumes_normal_scanning_after_pattern(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source(
+        "machine t\nmatch code /.*abc/\nreg x : bool = true\non a { }",
+        &parser, &program));
+    CHECK(program.decls != NULL && program.decls->kind == DECL_MATCH);
+    CHECK(program.decls != NULL && program.decls->next != NULL);
+    if (program.decls != NULL && program.decls->next != NULL) {
+        CHECK(program.decls->next->kind == DECL_REG);
+    }
+    CHECK(program.handlers != NULL);
+    program_free(&program);
+}
+
+static void test_parse_match_pattern_with_all_regex_operators(void) {
+    Parser parser;
+    Program program;
+    /* . | * + ? and parentheses are plain text to the parser */
+    CHECK(parse_source("machine t\nmatch p /(a|b)+c?.*/", &parser, &program));
+    CHECK(program.decls != NULL);
+    if (program.decls != NULL) {
+        CHECK(strcmp(program.decls->pattern, "(a|b)+c?.*") == 0);
+    }
+    program_free(&program);
+}
+
+static void test_parse_match_empty_pattern_is_left_for_regex_check(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nmatch p //", &parser, &program));
+    CHECK(program.decls != NULL && strcmp(program.decls->pattern, "") == 0);
+    program_free(&program);
+}
+
+static void test_parse_match_and_reg_share_declaration_order(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source(
+        "machine t\nreg a : bool = true\nmatch m /a/\nreg b : bool = false",
+        &parser, &program));
+    Decl *d = program.decls;
+    CHECK(d != NULL && d->kind == DECL_REG && strcmp(d->name, "a") == 0);
+    d = d != NULL ? d->next : NULL;
+    CHECK(d != NULL && d->kind == DECL_MATCH && strcmp(d->name, "m") == 0);
+    d = d != NULL ? d->next : NULL;
+    CHECK(d != NULL && d->kind == DECL_REG && strcmp(d->name, "b") == 0);
+    program_free(&program);
+}
+
+static void test_parse_match_missing_name(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nmatch\nreg x : bool = true",
+                        &parser, &program));
+    CHECK(parser.error_line == 2);
+    CHECK(strstr(parser.error_message, "register name") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_match_keyword_is_not_a_name(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nmatch on /a/", &parser, &program));
+    CHECK(strstr(parser.error_message, "register name") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_match_pattern_without_name_is_an_error(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nmatch /abc/", &parser, &program));
+    program_free(&program);
+}
+
+static void test_parse_match_missing_pattern(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nmatch code", &parser, &program));
+    CHECK(strstr(parser.error_message, "'/'") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_match_unterminated_pattern(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nmatch code /abc", &parser, &program));
+    CHECK(parser.error_line == 2);
+    CHECK(strstr(parser.error_message, "Unterminated pattern") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_match_pattern_cannot_span_lines(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nmatch code /ab\ncd/", &parser, &program));
+    CHECK(strstr(parser.error_message, "Unterminated pattern") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_match_error_keeps_earlier_declarations_freeable(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nmatch a /x/\nmatch b", &parser, &program));
+    CHECK(program.decls != NULL);  /* `a` was parsed before the error */
+    program_free(&program);        /* run under valgrind: no leaks */
+}
+
+/* ---- parsing: a complete program using every feature ---- */
+
+static void test_parse_program_with_match_assert_and_run(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source(
+        "machine door\n"
+        "reg open : bool = false\n"
+        "match code /.*abc/\n"
+        "on a { open = false }\n"
+        "on b { open = code }\n"
+        "run \"abc\"\n"
+        "assert final open == true\n", &parser, &program));
+    CHECK(program.decls != NULL && program.decls->next != NULL);
+    CHECK(program.handlers != NULL && program.handlers->next != NULL);
+    CHECK(program.has_run);
+    CHECK(program.asserts != NULL);
+    program_free(&program);
+}
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -1654,9 +1980,38 @@ int main(void) {
     RUN_TEST(test_parse_run_requires_at_least_one_item);
     RUN_TEST(test_parse_run_rejects_unclosed_repeat);
     RUN_TEST(test_parse_run_rejects_second_run);
+    RUN_TEST(test_parse_run_handout_repeat_example);
+    RUN_TEST(test_parse_run_repeat_needs_at_least_one_item);
+    RUN_TEST(test_parse_run_repeat_missing_count);
+    RUN_TEST(test_parse_run_repeat_missing_open_brace);
+    RUN_TEST(test_parse_run_repeat_count_too_large);
+    RUN_TEST(test_parse_run_stray_token_inside_repeat);
+    RUN_TEST(test_parse_run_scanner_error_does_not_leak_items);
+    RUN_TEST(test_parse_complete_turnstile_program);
 
+    RUN_TEST(test_parse_assert_final_expression);
+    RUN_TEST(test_parse_asserts_stay_in_source_order);
+    RUN_TEST(test_parse_assert_with_complex_expression);
+    RUN_TEST(test_parse_assert_may_come_before_and_after_run);
+    RUN_TEST(test_parse_assert_ends_before_next_item);
+    RUN_TEST(test_parse_assert_missing_final);
+    RUN_TEST(test_parse_assert_missing_expression);
+    RUN_TEST(test_parse_assert_error_keeps_earlier_assertions_freeable);
+    RUN_TEST(test_parse_match_declaration);
+    RUN_TEST(test_parse_match_resumes_normal_scanning_after_pattern);
+    RUN_TEST(test_parse_match_pattern_with_all_regex_operators);
+    RUN_TEST(test_parse_match_empty_pattern_is_left_for_regex_check);
+    RUN_TEST(test_parse_match_and_reg_share_declaration_order);
+    RUN_TEST(test_parse_match_missing_name);
+    RUN_TEST(test_parse_match_keyword_is_not_a_name);
+    RUN_TEST(test_parse_match_pattern_without_name_is_an_error);
+    RUN_TEST(test_parse_match_missing_pattern);
+    RUN_TEST(test_parse_match_unterminated_pattern);
+    RUN_TEST(test_parse_match_pattern_cannot_span_lines);
+    RUN_TEST(test_parse_match_error_keeps_earlier_declarations_freeable);
+    RUN_TEST(test_parse_program_with_match_assert_and_run);
 
-
+    
 
 
     printf("\n%d checks, %d failed\n", checks_run, checks_failed);

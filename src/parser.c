@@ -21,8 +21,16 @@ void parser_error_at_current(Parser *parser, const char *message) {
 void parser_error_at_previous(Parser *parser, const char *message) {
     record_error(parser, parser->previous.line, message);
 }
+/* The scanner's error token points at its message text. Records that text
+ * as a parser error at the token's line. */
+static void record_scanner_error(Parser *parser) {
+    char message[PARSER_MESSAGE_SIZE];
+    snprintf(message, sizeof(message), "%.*s",
+             parser->current.length, parser->current.start);
+    parser_error_at_current(parser, message);
+}
 
-void parser_advance(Parser *parser) { //loops until it gets one good token, because must return current as a valid token
+void parser_advance(Parser *parser) { //loop until it gets one good token
     parser->previous = parser->current;
 
     for (;;) {
@@ -30,14 +38,9 @@ void parser_advance(Parser *parser) { //loops until it gets one good token, beca
         if (parser->current.type != TOKEN_ERROR) {
             break;
         }
-        /* The scanner's error token points at its message text. */
-        char message[PARSER_MESSAGE_SIZE];
-        snprintf(message, sizeof(message), "%.*s",
-                 parser->current.length, parser->current.start);
-        parser_error_at_current(parser, message);
+        record_scanner_error(parser);
     }
 }
-
 void parser_init(Parser *parser, const char *source) {
     scanner_init(&parser->scanner, source);
     parser->had_error = false;
@@ -500,7 +503,7 @@ static void parse_handler(Parser *parser, Program *program) {
     append_handler(program, handler);
 }
 
-/* Run items may be nested inside repeat blocks. */
+/* Run ------------------------------------------------- */
 static RunItem *parse_run_items(Parser *parser, bool inside_repeat);
 
 static void append_run_item(RunItem **head, RunItem **last, RunItem *item) {
@@ -544,6 +547,11 @@ static RunItem *parse_run_item(Parser *parser) {
     if (parser->had_error) {
         run_free(body);
         return NULL;
+    }
+    if (body == NULL) {
+            parser_error_at_previous(
+                parser, "Expect one or more items inside 'repeat { }'.");
+            return NULL;
     }
     if (!parser_consume(parser, TOKEN_RIGHT_BRACE,
                         "Expect '}' after repeat items.")) {
@@ -603,6 +611,7 @@ static void parse_run(Parser *parser, Program *program) {
 
     RunItem *items = parse_run_items(parser, false);
     if (parser->had_error) {
+        run_free(items);
         return;
     }
     if (items == NULL) {
@@ -614,6 +623,85 @@ static void parse_run(Parser *parser, Program *program) {
     program->has_run = true;
     program->run_line = line;
 }
+/* ---- match declarations ---- */
+
+/*
+ * Like parser_advance, but reads the next token as a /PATTERN/. Used right
+ * after `match`, when `current` is the register name: the normal scanner
+ * cannot read a pattern. Afterwards `previous` is the name and `current`
+ * is the pattern token. Returns false after recording an error; the parser
+ * is then in error state and the caller must stop parsing.
+ */
+static bool advance_to_pattern(Parser *parser) {
+    parser->previous = parser->current;
+    parser->current = scanner_pattern(&parser->scanner);
+    if (parser->current.type == TOKEN_ERROR) {
+        record_scanner_error(parser);
+        return false;
+    }
+    return true;
+}
+
+/* match NAME /PATTERN/   (the `match` keyword has already been consumed) */
+static void parse_match_declaration(Parser *parser, Program *program) { 
+    int line = parser->previous.line;  /* line of the `match` keyword */
+
+    if (!parser_check(parser, TOKEN_IDENTIFIER)) { //current should be the register name
+        parser_error_at_previous(parser, "Expect register name after 'match'.");
+        return;
+    }
+    if (!advance_to_pattern(parser)) { //previous holds the name
+        return;
+    }
+    Token name = parser->previous;
+    Token pattern = parser->current;  /* includes both slashes */
+    parser_advance(parser);           /* resume normal scanning */
+
+    /* The AST keeps only the text between the slashes. */
+    Decl *decl = decl_match(name.start, name.length, //build the node
+                            pattern.start + 1, pattern.length - 2, line);
+    if (decl == NULL) {
+        parser_error_at_previous(parser, "Out of memory.");
+        return;
+    }
+    append_decl(program, decl);
+}
+
+/* ---- assertions ---- */
+
+/* Appends `assertion` to the end of the program's assertion list, so
+ * assertions stay in source order. */
+static void append_assertion(Program *program, Assertion *assertion) {
+    if (program->asserts == NULL) {
+        program->asserts = assertion;
+        return;
+    }
+    Assertion *last = program->asserts;
+    while (last->next != NULL) {
+        last = last->next;
+    }
+    last->next = assertion;
+}
+
+/* assert final EXPRESSION   (the `assert` keyword has been consumed) */
+static void parse_assert(Parser *parser, Program *program) {
+    int line = parser->previous.line;  /* line of the `assert` keyword */
+
+    if (!parser_consume(parser, TOKEN_FINAL, "Expect 'final' after 'assert'.")) {
+        return;
+    }
+    Expr *expr = parser_parse_expression(parser);
+    if (expr == NULL) {
+        return;
+    }
+    /* assertion_new takes ownership of `expr`, even if it fails. */
+    Assertion *assertion = assertion_new(expr, line);
+    if (assertion == NULL) {
+        parser_error_at_previous(parser, "Out of memory.");
+        return;
+    }
+    append_assertion(program, assertion);
+}
 
 /*
  * Parses one top-level item. Later steps add cases here for `reg`,
@@ -623,10 +711,14 @@ static void parse_run(Parser *parser, Program *program) {
 static void parse_top_level_item(Parser *parser, Program *program) {
     if (parser_match(parser, TOKEN_REG)) {
         parse_reg_declaration(parser, program);
+    } else if (parser_match(parser, TOKEN_MATCH)) {
+        parse_match_declaration(parser, program);
     } else if (parser_match(parser, TOKEN_ON)) {
         parse_handler(parser, program);
     } else if (parser_match(parser, TOKEN_RUN)) {
         parse_run(parser, program);
+    } else if (parser_match(parser, TOKEN_ASSERT)) {
+        parse_assert(parser, program);
     } else if (parser_check(parser, TOKEN_MACHINE)) {
         parser_error_at_current(
             parser, "Only one 'machine' line is allowed, and it must be first.");
