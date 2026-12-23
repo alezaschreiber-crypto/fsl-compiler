@@ -499,6 +499,122 @@ static void parse_handler(Parser *parser, Program *program) {
     }
     append_handler(program, handler);
 }
+
+/* Run items may be nested inside repeat blocks. */
+static RunItem *parse_run_items(Parser *parser, bool inside_repeat);
+
+static void append_run_item(RunItem **head, RunItem **last, RunItem *item) {
+    if (*head == NULL) {
+        *head = item;
+    } else {
+        (*last)->next = item;
+    }
+    *last = item;
+}
+
+static RunItem *parse_run_item(Parser *parser) {
+    if (parser_check(parser, TOKEN_STRING)) {
+        Token token = parser->current;
+        parser_advance(parser);
+        RunItem *item = run_string(token.start + 1, token.length - 2,
+                                   token.line);
+        if (item == NULL) {
+            parser_error_at_previous(parser, "Out of memory.");
+        }
+        return item;
+    }
+
+    if (!parser_match(parser, TOKEN_REPEAT)) {
+        parser_error_at_current(
+            parser, "Expect a quoted string or 'repeat' in the run line.");
+        return NULL;
+    }
+
+    int line = parser->previous.line;
+    int count;
+    if (!parse_number(parser, "Expect a number after 'repeat'.", &count)) {
+        return NULL;
+    }
+    if (!parser_consume(parser, TOKEN_LEFT_BRACE,
+                        "Expect '{' after the repeat count.")) {
+        return NULL;
+    }
+
+    RunItem *body = parse_run_items(parser, true);
+    if (parser->had_error) {
+        run_free(body);
+        return NULL;
+    }
+    if (!parser_consume(parser, TOKEN_RIGHT_BRACE,
+                        "Expect '}' after repeat items.")) {
+        run_free(body);
+        return NULL;
+    }
+
+    /* run_repeat takes ownership of body, including on allocation failure. */
+    RunItem *item = run_repeat(count, body, line);
+    if (item == NULL) {
+        parser_error_at_previous(parser, "Out of memory.");
+    }
+    return item;
+}
+
+static RunItem *parse_run_items(Parser *parser, bool inside_repeat) {
+    RunItem *head = NULL;
+    RunItem *last = NULL;
+
+    while (!parser_check(parser, TOKEN_EOF) &&
+           !(inside_repeat && parser_check(parser, TOKEN_RIGHT_BRACE))) {
+        bool starts_item = parser_check(parser, TOKEN_STRING) ||
+                           parser_check(parser, TOKEN_REPEAT);
+        if (!starts_item) {
+            if (inside_repeat) {
+                parser_error_at_current(
+                    parser, "Expect a string, 'repeat', or '}' in repeat body.");
+                run_free(head);
+                return NULL;
+            }
+            break;
+        }
+
+        RunItem *item = parse_run_item(parser);
+        if (item == NULL) {
+            run_free(head);
+            return NULL;
+        }
+        append_run_item(&head, &last, item);
+    }
+
+    if (inside_repeat && parser_check(parser, TOKEN_EOF)) {
+        parser_error_at_current(parser, "Expect '}' after repeat items.");
+        run_free(head);
+        return NULL;
+    }
+    return head;
+}
+
+/* The run keyword has already been consumed. */
+static void parse_run(Parser *parser, Program *program) {
+    int line = parser->previous.line;
+    if (program->has_run) {
+        parser_error_at_previous(parser, "Only one 'run' line is allowed.");
+        return;
+    }
+
+    RunItem *items = parse_run_items(parser, false);
+    if (parser->had_error) {
+        return;
+    }
+    if (items == NULL) {
+        parser_error_at_previous(parser, "Expect one or more items after 'run'.");
+        return;
+    }
+
+    program->run = items;
+    program->has_run = true;
+    program->run_line = line;
+}
+
 /*
  * Parses one top-level item. Later steps add cases here for `reg`,
  * `match`, `on`, `run` and `assert`. Every case must consume at least
@@ -509,6 +625,8 @@ static void parse_top_level_item(Parser *parser, Program *program) {
         parse_reg_declaration(parser, program);
     } else if (parser_match(parser, TOKEN_ON)) {
         parse_handler(parser, program);
+    } else if (parser_match(parser, TOKEN_RUN)) {
+        parse_run(parser, program);
     } else if (parser_check(parser, TOKEN_MACHINE)) {
         parser_error_at_current(
             parser, "Only one 'machine' line is allowed, and it must be first.");

@@ -779,6 +779,65 @@ static void test_parse_turnstile_registers(void) {
     program_free(&program);
 }
 
+static void test_parse_run_string_and_following_top_level_item(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nrun \"ccp\"\nreg x : bool = false",
+                       &parser, &program));
+    CHECK(program.has_run);
+    CHECK(program.run_line == 2);
+    CHECK(program.run != NULL && program.run->kind == RUN_STRING);
+    if (program.run != NULL) {
+        CHECK(strcmp(program.run->text, "ccp") == 0);
+        CHECK(program.run->next == NULL);
+    }
+    CHECK(program.decls != NULL);
+    program_free(&program);
+}
+
+static void test_parse_run_nested_repeats_across_lines(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\nrun \"c\" repeat 2 {\n \"p\" repeat 3 { \"a\" }\n}\n\"b\"",
+                       &parser, &program));
+    CHECK(program.run != NULL && program.run->next != NULL);
+    if (program.run != NULL && program.run->next != NULL) {
+        RunItem *repeat = program.run->next;
+        CHECK(repeat->kind == RUN_REPEAT && repeat->count == 2);
+        CHECK(repeat->body != NULL && repeat->body->next != NULL);
+        if (repeat->body != NULL && repeat->body->next != NULL) {
+            CHECK(repeat->body->next->kind == RUN_REPEAT);
+            CHECK(repeat->body->next->count == 3);
+        }
+        CHECK(repeat->next != NULL && strcmp(repeat->next->text, "b") == 0);
+    }
+    program_free(&program);
+}
+
+static void test_parse_run_requires_at_least_one_item(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nrun\nreg x : bool = true", &parser, &program));
+    CHECK(parser.error_line == 2);
+    program_free(&program);
+}
+
+static void test_parse_run_rejects_unclosed_repeat(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nrun repeat 2 { \"a\"", &parser, &program));
+    CHECK(parser.had_error);
+    program_free(&program);
+}
+
+static void test_parse_run_rejects_second_run(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\nrun \"a\"\nrun \"b\"", &parser, &program));
+    CHECK(strstr(parser.error_message, "Only one") != NULL);
+    program_free(&program);
+}
+
 static void test_parse_bool_register_false(void) {
     Parser parser;
     Program program;
@@ -1589,6 +1648,13 @@ int main(void) {
     RUN_TEST(test_parse_handler_unclosed_block);
     RUN_TEST(test_parse_handler_error_in_body_reports_its_line);
     RUN_TEST(test_parse_handler_error_keeps_earlier_handlers_freeable);
+
+    RUN_TEST(test_parse_run_string_and_following_top_level_item);
+    RUN_TEST(test_parse_run_nested_repeats_across_lines);
+    RUN_TEST(test_parse_run_requires_at_least_one_item);
+    RUN_TEST(test_parse_run_rejects_unclosed_repeat);
+    RUN_TEST(test_parse_run_rejects_second_run);
+
 
 
 
