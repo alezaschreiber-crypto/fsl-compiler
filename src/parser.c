@@ -341,7 +341,7 @@ static Stmt *parse_statement(Parser *parser);
 
 /* True if the current token may legally follow a finished statement:
  * a ';', the end of the block or file, or anything on a later line. */
-static bool statement_has_ended(const Parser *parser) {
+static bool statement_has_ended(const Parser *parser) { //returns true if token is ; } EOF or on a later line
     return parser_check(parser, TOKEN_SEMICOLON) ||
            parser_check(parser, TOKEN_RIGHT_BRACE) ||
            parser_check(parser, TOKEN_EOF) ||
@@ -349,18 +349,18 @@ static bool statement_has_ended(const Parser *parser) {
 }
 
 /* NAME = expression   (the NAME token has just been consumed) */
-static Stmt *parse_assignment(Parser *parser) {
-    Token name = parser->previous;
+static Stmt *parse_assignment(Parser *parser) { //
+    Token name = parser->previous; //save name
 
-    if (!parser_consume(parser, TOKEN_EQUAL,
+    if (!parser_consume(parser, TOKEN_EQUAL, //requires an =
                         "Expect '=' after the register name.")) {
         return NULL;
     }
-    Expr *value = parser_parse_expression(parser);
+    Expr *value = parser_parse_expression(parser); //parse right hand side
     if (value == NULL) {
         return NULL;
     }
-    Stmt *stmt = stmt_assign(name.start, name.length, value, name.line);
+    Stmt *stmt = stmt_assign(name.start, name.length, value, name.line); //build node
     if (stmt == NULL) {
         parser_error_at_previous(parser, "Out of memory.");
     }
@@ -368,21 +368,21 @@ static Stmt *parse_assignment(Parser *parser) {
 }
 
 /* if condition block [else block]   (`if` has just been consumed) */
-static Stmt *parse_if(Parser *parser) {
+static Stmt *parse_if(Parser *parser) { //called after consuming "if"
     int line = parser->previous.line;
 
-    Expr *condition = parser_parse_expression(parser);
+    Expr *condition = parser_parse_expression(parser); //condition expression
     if (condition == NULL) {
         return NULL;
     }
 
-    Stmt *then_branch = NULL;
+    Stmt *then_branch = NULL; //then
     if (!parser_parse_block(parser, &then_branch)) {
         expr_free(condition);
         return NULL;
     }
 
-    Stmt *else_branch = NULL;
+    Stmt *else_branch = NULL; //else
     if (parser_match(parser, TOKEN_ELSE)) {
         if (!parser_parse_block(parser, &else_branch)) {
             expr_free(condition);
@@ -400,19 +400,19 @@ static Stmt *parse_if(Parser *parser) {
 }
 
 static Stmt *parse_statement(Parser *parser) {
-    if (parser_match(parser, TOKEN_IF)) {
+    if (parser_match(parser, TOKEN_IF)) { //if
         return parse_if(parser);
     }
-    if (parser_match(parser, TOKEN_IDENTIFIER)) {
+    if (parser_match(parser, TOKEN_IDENTIFIER)) { //identifier- starts assignment
         return parse_assignment(parser);
     }
-    parser_error_at_current(parser,
+    parser_error_at_current(parser, //those are the only 2 valid statements
                             "Expect a statement (an assignment or 'if').");
     return NULL;
 }
 
 bool parser_parse_block(Parser *parser, Stmt **out) {
-    *out = NULL;
+    *out = NULL; //holds result
     if (!parser_consume(parser, TOKEN_LEFT_BRACE,
                         "Expect '{' to start a block.")) {
         return false;
@@ -420,7 +420,7 @@ bool parser_parse_block(Parser *parser, Stmt **out) {
 
     Stmt *head = NULL;
     Stmt *last = NULL;
-    while (!parser_check(parser, TOKEN_RIGHT_BRACE) &&
+    while (!parser_check(parser, TOKEN_RIGHT_BRACE) && //read statements until } or EOF
            !parser_check(parser, TOKEN_EOF)) {
         if (parser_match(parser, TOKEN_SEMICOLON)) {
             continue;  /* extra or leading semicolons are harmless */
@@ -453,15 +453,62 @@ bool parser_parse_block(Parser *parser, Stmt **out) {
     *out = head;
     return true;
 }
+/* ---- handlers ---- */
+
+/* Appends `handler` to the end of the program's handler list, so handlers
+ * stay in source order. */
+static void append_handler(Program *program, Handler *handler) {
+    if (program->handlers == NULL) {
+        program->handlers = handler;
+        return;
+    }
+    Handler *last = program->handlers;
+    while (last->next != NULL) {
+        last = last->next;
+    }
+    last->next = handler;
+}
+
+/* on LETTER { statements }  -----------------------------------
+ (the `on` keyword has already been consumed)
+ *
+ * The letter is kept as text, whatever it is, so that Phase 3 can report
+ * "not a lowercase letter" with a line number. Only an identifier or a
+ * number is accepted here; anything else is a syntax error. */
+static void parse_handler(Parser *parser, Program *program) {
+    int line = parser->previous.line;  /* line of the `on` keyword */
+
+    if (!parser_check(parser, TOKEN_IDENTIFIER) && //accepts identifier or number
+        !parser_check(parser, TOKEN_NUMBER)) {
+        parser_error_at_previous(parser, "Expect an input letter after 'on'.");
+        return;
+    }
+    parser_advance(parser);
+    Token letter = parser->previous;
+
+    Stmt *body = NULL;
+    if (!parser_parse_block(parser, &body)) {
+        return;
+    }
+
+    /* handler_new takes ownership of `body`, even if it fails. */
+    Handler *handler = handler_new(letter.start, letter.length, body, line); //create handler for this letter
+    if (handler == NULL) {
+        parser_error_at_previous(parser, "Out of memory.");
+        return;
+    }
+    append_handler(program, handler);
+}
 /*
  * Parses one top-level item. Later steps add cases here for `reg`,
  * `match`, `on`, `run` and `assert`. Every case must consume at least
  * one token or report an error, so the caller's loop always ends.
  */
 static void parse_top_level_item(Parser *parser, Program *program) {
-
     if (parser_match(parser, TOKEN_REG)) {
         parse_reg_declaration(parser, program);
+    } else if (parser_match(parser, TOKEN_ON)) {
+        parse_handler(parser, program);
     } else if (parser_check(parser, TOKEN_MACHINE)) {
         parser_error_at_current(
             parser, "Only one 'machine' line is allowed, and it must be first.");

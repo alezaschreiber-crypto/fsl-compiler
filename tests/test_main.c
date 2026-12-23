@@ -1268,6 +1268,176 @@ static void test_block_error_inside_nested_block_frees_everything(void) {
         "{ x = 1; if a { y = 2; z = } }", &parser, &block));
     CHECK(block == NULL);
 }
+/* ---- parsing: handlers ---- */
+
+static void test_parse_turnstile_handlers(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source(
+        "machine turnstile\n"
+        "reg credit : 0..1 = 0\n"
+        "reg locked : bool = true\n"
+        "\n"
+        "on c {\n"
+        "  if credit == 1 { locked = false; credit = 0 }\n"
+        "  else { credit = credit + 1 }\n"
+        "}\n"
+        "\n"
+        "on p {\n"
+        "  locked = true\n"
+        "}\n", &parser, &program));
+
+    Handler *c = program.handlers;
+    CHECK(c != NULL);
+    if (c != NULL) {
+        CHECK(strcmp(c->letter, "c") == 0);
+        CHECK(c->line == 5);
+        CHECK(c->body != NULL && c->body->kind == STMT_IF);
+
+        Handler *p = c->next;
+        CHECK(p != NULL);
+        if (p != NULL) {
+            CHECK(strcmp(p->letter, "p") == 0);
+            CHECK(p->line == 10);
+            CHECK(p->body != NULL && p->body->kind == STMT_ASSIGN);
+            CHECK(p->next == NULL);
+        }
+    }
+    program_free(&program);
+}
+
+static void test_parse_handlers_stay_in_source_order(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\non z { }\non a { }\non m { }",
+                       &parser, &program));
+    Handler *h = program.handlers;
+    CHECK(h != NULL && strcmp(h->letter, "z") == 0);
+    if (h != NULL) h = h->next;
+    CHECK(h != NULL && strcmp(h->letter, "a") == 0);
+    if (h != NULL) h = h->next;
+    CHECK(h != NULL && strcmp(h->letter, "m") == 0);
+    program_free(&program);
+}
+
+static void test_parse_empty_handler_body_is_null(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\non c { }", &parser, &program));
+    CHECK(program.handlers != NULL);
+    if (program.handlers != NULL) {
+        CHECK(program.handlers->body == NULL);
+    }
+    program_free(&program);
+}
+
+static void test_parse_handler_with_several_statements(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\non c {\n a = 1\n b = 2\n c = 3\n}",
+                       &parser, &program));
+    Stmt *s = program.handlers != NULL ? program.handlers->body : NULL;
+    int count = 0;
+    while (s != NULL) {
+        count++;
+        s = s->next;
+    }
+    CHECK(count == 3);
+    program_free(&program);
+}
+
+static void test_parse_handler_letter_validity_is_left_for_semantic_check(void) {
+    Parser parser;
+    Program program;
+    /* uppercase, multi-letter and numeric letters all parse; Phase 3
+     * rejects them */
+    CHECK(parse_source("machine t\non Z { }\non ab { }\non 5 { }",
+                       &parser, &program));
+    Handler *h = program.handlers;
+    CHECK(h != NULL && strcmp(h->letter, "Z") == 0);
+    if (h != NULL) h = h->next;
+    CHECK(h != NULL && strcmp(h->letter, "ab") == 0);
+    if (h != NULL) h = h->next;
+    CHECK(h != NULL && strcmp(h->letter, "5") == 0);
+    program_free(&program);
+}
+
+static void test_parse_duplicate_handlers_are_left_for_semantic_check(void) {
+    Parser parser;
+    Program program;
+    CHECK(parse_source("machine t\non c { }\non c { }", &parser, &program));
+    CHECK(program.handlers != NULL && program.handlers->next != NULL);
+    program_free(&program);
+}
+
+static void test_parse_handler_may_come_before_its_register(void) {
+    Parser parser;
+    Program program;
+    /* Whether `x` is declared is checked after the whole program is parsed. */
+    CHECK(parse_source("machine t\non c { x = 1 }\nreg x : 0..1 = 0",
+                       &parser, &program));
+    CHECK(program.handlers != NULL && program.decls != NULL);
+    program_free(&program);
+}
+
+static void test_parse_handler_missing_letter(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\non\n\n{ }", &parser, &program));
+    CHECK(parser.error_line == 2);  /* the line of `on` */
+    CHECK(strstr(parser.error_message, "input letter") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_handler_keyword_is_not_a_letter(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\non if { }", &parser, &program));
+    CHECK(strstr(parser.error_message, "input letter") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_handler_missing_block(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\non c", &parser, &program));
+    CHECK(strstr(parser.error_message, "'{'") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_handler_statement_without_braces(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\non c x = 1", &parser, &program));
+    CHECK(strstr(parser.error_message, "'{'") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_handler_unclosed_block(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\non c { x = 1", &parser, &program));
+    CHECK(strstr(parser.error_message, "'}'") != NULL);
+    program_free(&program);
+}
+
+static void test_parse_handler_error_in_body_reports_its_line(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\non c {\n x = 1\n y =\n}",
+                        &parser, &program));
+    CHECK(parser.error_line == 5);
+    program_free(&program);
+}
+
+static void test_parse_handler_error_keeps_earlier_handlers_freeable(void) {
+    Parser parser;
+    Program program;
+    CHECK(!parse_source("machine t\non a { x = 1 }\non b { y = }",
+                        &parser, &program));
+    CHECK(program.handlers != NULL);  /* `a` was parsed before the error */
+    program_free(&program);           /* run under valgrind: no leaks */
+}
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -1404,6 +1574,21 @@ int main(void) {
     RUN_TEST(test_block_if_without_block_is_an_error);
     RUN_TEST(test_block_else_without_block_is_an_error);
     RUN_TEST(test_block_error_inside_nested_block_frees_everything);
+
+    RUN_TEST(test_parse_turnstile_handlers);
+    RUN_TEST(test_parse_handlers_stay_in_source_order);
+    RUN_TEST(test_parse_empty_handler_body_is_null);
+    RUN_TEST(test_parse_handler_with_several_statements);
+    RUN_TEST(test_parse_handler_letter_validity_is_left_for_semantic_check);
+    RUN_TEST(test_parse_duplicate_handlers_are_left_for_semantic_check);
+    RUN_TEST(test_parse_handler_may_come_before_its_register);
+    RUN_TEST(test_parse_handler_missing_letter);
+    RUN_TEST(test_parse_handler_keyword_is_not_a_letter);
+    RUN_TEST(test_parse_handler_missing_block);
+    RUN_TEST(test_parse_handler_statement_without_braces);
+    RUN_TEST(test_parse_handler_unclosed_block);
+    RUN_TEST(test_parse_handler_error_in_body_reports_its_line);
+    RUN_TEST(test_parse_handler_error_keeps_earlier_handlers_freeable);
 
 
 
