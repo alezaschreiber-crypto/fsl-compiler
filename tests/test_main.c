@@ -6,6 +6,7 @@
 #include "ast.h"
 #include "ast_print.h"
 #include "parser.h"
+#include "symbol_table.h"
 
 static int checks_run = 0;
 static int checks_failed = 0;
@@ -2107,6 +2108,124 @@ static void test_syntax_error_wrong_token_on_same_line_blames_that_line(void) {
     CHECK(fails_with("machine t\nreg\nx bool = true\n", 3, "Expect ':'"));
 }
 
+/* ---- symbol table ---- */
+
+/* Parses `source` and builds its symbol table. The caller must free both
+ * `program` and `table`, even if this returns false. */
+static bool build_table(const char *source, Program *program,
+                        SymbolTable *table) {
+    Parser parser;
+    bool parsed = parse_source(source, &parser, program);
+    bool built = symbol_table_build(table, program->decls);
+    return parsed && built;
+}
+
+static void test_symbol_table_number_register(void) {
+    Program program;
+    SymbolTable table;
+    CHECK(build_table("machine t\nreg credit : 2..5 = 3", &program, &table));
+    CHECK(table.count == 1);
+    const Symbol *s = symbol_table_find(&table, "credit");
+    CHECK(s != NULL);
+    if (s != NULL) {
+        CHECK(strcmp(s->name, "credit") == 0);
+        CHECK(s->type == TYPE_NUMBER);
+        CHECK(!s->is_match);
+        CHECK(s->low == 2 && s->high == 5);
+        CHECK(s->line == 2);
+    }
+    symbol_table_free(&table);
+    program_free(&program);
+}
+
+static void test_symbol_table_bool_register(void) {
+    Program program;
+    SymbolTable table;
+    CHECK(build_table("machine t\nreg locked : bool = true", &program, &table));
+    const Symbol *s = symbol_table_find(&table, "locked");
+    CHECK(s != NULL);
+    if (s != NULL) {
+        CHECK(s->type == TYPE_BOOL);
+        CHECK(!s->is_match);
+        CHECK(s->low == 0 && s->high == 1);
+    }
+    symbol_table_free(&table);
+    program_free(&program);
+}
+
+static void test_symbol_table_match_is_a_read_only_bool(void) {
+    Program program;
+    SymbolTable table;
+    CHECK(build_table("machine t\nmatch code /.*abc/", &program, &table));
+    const Symbol *s = symbol_table_find(&table, "code");
+    CHECK(s != NULL);
+    if (s != NULL) {
+        CHECK(s->type == TYPE_BOOL);
+        CHECK(s->is_match);
+    }
+    symbol_table_free(&table);
+    program_free(&program);
+}
+
+static void test_symbol_table_keeps_source_order(void) {
+    Program program;
+    SymbolTable table;
+    CHECK(build_table(
+        "machine t\nreg b : bool = true\nmatch m /a/\non c { }\n"
+        "reg a : 0..1 = 0", &program, &table));
+    CHECK(table.count == 3);
+    if (table.count == 3) {
+        CHECK(strcmp(table.symbols[0].name, "b") == 0);
+        CHECK(strcmp(table.symbols[1].name, "m") == 0);
+        CHECK(strcmp(table.symbols[2].name, "a") == 0);
+    }
+    symbol_table_free(&table);
+    program_free(&program);
+}
+
+static void test_symbol_table_find_unknown_name_returns_null(void) {
+    Program program;
+    SymbolTable table;
+    CHECK(build_table("machine t\nreg credit : 0..1 = 0", &program, &table));
+    CHECK(symbol_table_find(&table, "debit") == NULL);
+    CHECK(symbol_table_find(&table, "cred") == NULL);    /* only a prefix */
+    CHECK(symbol_table_find(&table, "Credit") == NULL);  /* case matters */
+    symbol_table_free(&table);
+    program_free(&program);
+}
+
+static void test_symbol_table_without_registers_is_empty(void) {
+    Program program;
+    SymbolTable table;
+    CHECK(build_table("machine t\non c { }", &program, &table));
+    CHECK(table.count == 0);
+    CHECK(symbol_table_find(&table, "x") == NULL);
+    symbol_table_free(&table);
+    program_free(&program);
+}
+
+static void test_symbol_table_find_returns_first_of_duplicates(void) {
+    Program program;
+    SymbolTable table;
+    CHECK(build_table("machine t\nreg x : 0..1 = 0\nreg x : bool = true",
+                      &program, &table));
+    CHECK(table.count == 2);
+    const Symbol *s = symbol_table_find(&table, "x");
+    CHECK(s != NULL && s->line == 2);
+    symbol_table_free(&table);
+    program_free(&program);
+}
+
+static void test_symbol_table_free_twice_is_safe(void) {
+    Program program;
+    SymbolTable table;
+    CHECK(build_table("machine t\nreg x : 0..1 = 0", &program, &table));
+    symbol_table_free(&table);
+    CHECK(table.symbols == NULL && table.count == 0);
+    symbol_table_free(&table);
+    program_free(&program);
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -2324,6 +2443,14 @@ int main(void) {
     RUN_TEST(test_syntax_error_missing_at_end_of_line_blames_that_line);
     RUN_TEST(test_syntax_error_missing_closing_brace_blames_last_code_line);
     RUN_TEST(test_syntax_error_wrong_token_on_same_line_blames_that_line);
+    RUN_TEST(test_symbol_table_number_register);
+    RUN_TEST(test_symbol_table_bool_register);
+    RUN_TEST(test_symbol_table_match_is_a_read_only_bool);
+    RUN_TEST(test_symbol_table_keeps_source_order);
+    RUN_TEST(test_symbol_table_find_unknown_name_returns_null);
+    RUN_TEST(test_symbol_table_without_registers_is_empty);
+    RUN_TEST(test_symbol_table_find_returns_first_of_duplicates);
+    RUN_TEST(test_symbol_table_free_twice_is_safe);
 
     
 
