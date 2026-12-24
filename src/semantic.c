@@ -19,6 +19,33 @@ static bool check_duplicate_registers(const SymbolTable *table,
     return true;
 }
 
+/* A number register needs LOW <= HIGH and an initial value inside that
+ * range. The parser already made sure that a bool register starts as `true`
+ * or `false`, and `match` registers have no initial value. */
+static bool check_initial_values(const Decl *decls, SemanticError *error) {
+    for (const Decl *d = decls; d != NULL; d = d->next) { //skip anything that isn't a number register
+        if (d->kind != DECL_REG || d->is_bool) {
+            continue;
+        }
+        if (d->low > d->high) { //is the range backwards?
+            error->line = d->line;
+            snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                     "Range %d..%d for register '%s' is backwards.",
+                     d->low, d->high, d->name);
+            return false;
+        }
+        if (d->initial < d->low || d->initial > d->high) { //is initial value inside the range?
+            error->line = d->line;
+            snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                     "Initial value %d for register '%s' is outside its "
+                     "range %d..%d.",
+                     d->initial, d->name, d->low, d->high);
+            return false;
+        }
+    }
+    return true;
+}
+
 bool semantic_check(const Program *program, SemanticError *error) {
     error->line = 0;
     error->message[0] = '\0';
@@ -30,7 +57,8 @@ bool semantic_check(const Program *program, SemanticError *error) {
     }
 
     /* Later steps add more checks here, joined with &&. */
-    bool ok = check_duplicate_registers(&table, error);
+    bool ok = check_duplicate_registers(&table, error) &&
+              check_initial_values(program->decls, error);
 
     symbol_table_free(&table);
     return ok;

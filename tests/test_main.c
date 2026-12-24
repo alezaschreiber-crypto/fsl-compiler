@@ -2337,6 +2337,46 @@ static void test_check_reports_first_duplicate_only(void) {
                            "reg a : 0..1 = 0\n", 4, "'b'"));
 }
 
+static void test_check_accepts_initial_value_at_either_end_of_range(void) {
+    CHECK(passes_checks("machine t\nreg x : 2..5 = 2\n"));
+    CHECK(passes_checks("machine t\nreg x : 2..5 = 5\n"));
+}
+
+static void test_check_accepts_range_with_a_single_value(void) {
+    CHECK(passes_checks("machine t\nreg x : 3..3 = 3\n"));
+}
+
+static void test_check_initial_value_above_range(void) {
+    CHECK(check_fails_with("machine t\n\nreg x : 0..3 = 9\n",
+                           3, "9 for register 'x' is outside its range 0..3"));
+    CHECK(check_fails_with("machine t\nreg x : 0..3 = 4\n",
+                           2, "outside its range"));
+}
+
+static void test_check_initial_value_below_range(void) {
+    CHECK(check_fails_with("machine t\nreg x : 2..5 = 1\n",
+                           2, "outside its range 2..5"));
+}
+
+static void test_check_backwards_range(void) {
+    CHECK(check_fails_with("machine t\nreg x : 5..2 = 3\n",
+                           2, "5..2 for register 'x' is backwards"));
+}
+
+static void test_check_bad_initial_value_after_good_registers(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg a : 0..1 = 1\n"
+                           "reg b : bool = true\n"
+                           "match m /a/\n"
+                           "reg c : 0..1 = 2\n", 5, "'c'"));
+}
+
+static void test_check_duplicate_is_reported_before_bad_initial_value(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 7\n"
+                           "reg x : 0..1 = 0\n", 3, "already declared"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -2571,6 +2611,13 @@ int main(void) {
     RUN_TEST(test_check_duplicate_between_reg_and_match);
     RUN_TEST(test_check_duplicate_far_apart);
     RUN_TEST(test_check_reports_first_duplicate_only);
+    RUN_TEST(test_check_accepts_initial_value_at_either_end_of_range);
+    RUN_TEST(test_check_accepts_range_with_a_single_value);
+    RUN_TEST(test_check_initial_value_above_range);
+    RUN_TEST(test_check_initial_value_below_range);
+    RUN_TEST(test_check_backwards_range);
+    RUN_TEST(test_check_bad_initial_value_after_good_registers);
+    RUN_TEST(test_check_duplicate_is_reported_before_bad_initial_value);
 
     
 
