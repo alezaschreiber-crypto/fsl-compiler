@@ -6,6 +6,7 @@
 #include "ast.h"
 #include "ast_print.h"
 #include "parser.h"
+#include "semantic.h"
 #include "symbol_table.h"
 
 static int checks_run = 0;
@@ -2226,6 +2227,116 @@ static void test_symbol_table_free_twice_is_safe(void) {
     program_free(&program);
 }
 
+/* ---- semantic checks ---- */
+
+/* True if `source` parses and passes every semantic check. */
+static bool passes_checks(const char *source) {
+    Parser parser;
+    Program program;
+    SemanticError error;
+    bool ok = parse_source(source, &parser, &program) &&
+              semantic_check(&program, &error);
+    program_free(&program);
+    return ok;
+}
+
+/* True if `source` parses, but the semantic checks fail with an error on
+ * `line` whose message contains `message`. Prints the actual result when it
+ * does not match. */
+static bool check_fails_with(const char *source, int line,
+                             const char *message) {
+    Parser parser;
+    Program program;
+    SemanticError error;
+    bool parsed = parse_source(source, &parser, &program);
+    bool passed = parsed && semantic_check(&program, &error);
+    program_free(&program);
+
+    if (!parsed) {
+        printf("  expected a semantic error, but it did not parse: %s\n",
+               parser.error_message);
+        return false;
+    }
+    if (passed) {
+        printf("  expected an error on line %d, but it passed\n", line);
+        return false;
+    }
+    if (error.line != line || strstr(error.message, message) == NULL) {
+        printf("  expected line %d: ...%s...\n  but got  line %d: %s\n",
+               line, message, error.line, error.message);
+        return false;
+    }
+    return true;
+}
+
+static void test_check_accepts_turnstile(void) {
+    CHECK(passes_checks(
+        "machine turnstile\n"
+        "reg credit : 0..1 = 0\n"
+        "reg locked : bool = true\n"
+        "on c {\n"
+        "  if credit == 1 { locked = false; credit = 0 }\n"
+        "  else { credit = credit + 1 }\n"
+        "}\n"
+        "on p { locked = true }\n"
+        "run \"ccp\"\n"));
+}
+
+static void test_check_accepts_program_without_registers(void) {
+    CHECK(passes_checks("machine t\n"));
+}
+
+static void test_check_accepts_names_that_only_look_alike(void) {
+    CHECK(passes_checks("machine t\n"
+                        "reg x : 0..1 = 0\n"
+                        "reg X : 0..1 = 0\n"
+                        "reg xx : 0..1 = 0\n"));
+}
+
+static void test_check_accepts_register_named_like_the_machine(void) {
+    CHECK(passes_checks("machine door\nreg door : bool = true\n"));
+}
+
+static void test_check_duplicate_reg(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 0\n"
+                           "\n"
+                           "reg x : 0..1 = 0\n",
+                           4, "'x' is already declared on line 2"));
+}
+
+static void test_check_duplicate_reg_with_different_type(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 0\n"
+                           "reg x : bool = true\n", 3, "already declared"));
+}
+
+static void test_check_duplicate_between_reg_and_match(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg code : bool = true\n"
+                           "match code /ab/\n", 3, "already declared"));
+    CHECK(check_fails_with("machine t\n"
+                           "match code /ab/\n"
+                           "reg code : bool = true\n", 3, "already declared"));
+}
+
+static void test_check_duplicate_far_apart(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg a : 0..1 = 0\n"
+                           "reg b : 0..1 = 0\n"
+                           "on c { a = 1 }\n"
+                           "reg a : 0..1 = 0\n",
+                           5, "'a' is already declared on line 2"));
+}
+
+static void test_check_reports_first_duplicate_only(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg a : 0..1 = 0\n"
+                           "reg b : 0..1 = 0\n"
+                           "reg b : 0..1 = 0\n"
+                           "reg a : 0..1 = 0\n", 4, "'b'"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -2451,6 +2562,15 @@ int main(void) {
     RUN_TEST(test_symbol_table_without_registers_is_empty);
     RUN_TEST(test_symbol_table_find_returns_first_of_duplicates);
     RUN_TEST(test_symbol_table_free_twice_is_safe);
+    RUN_TEST(test_check_accepts_turnstile);
+    RUN_TEST(test_check_accepts_program_without_registers);
+    RUN_TEST(test_check_accepts_names_that_only_look_alike);
+    RUN_TEST(test_check_accepts_register_named_like_the_machine);
+    RUN_TEST(test_check_duplicate_reg);
+    RUN_TEST(test_check_duplicate_reg_with_different_type);
+    RUN_TEST(test_check_duplicate_between_reg_and_match);
+    RUN_TEST(test_check_duplicate_far_apart);
+    RUN_TEST(test_check_reports_first_duplicate_only);
 
     
 

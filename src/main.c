@@ -8,14 +8,17 @@
 #include "file_util.h"
 #include "parser.h"
 #include "scanner.h"
+#include "semantic.h"
 
 #define EXIT_BAD_SOURCE 65  /* the FSL program has errors */
 
-/* Parses `source`, which was read from `path`. With `print_ast`, prints the
- * parsed program back as FSL. Returns the exit code for main. */
+/* Parses and checks `source`, which was read from `path`. With `print_ast`,
+ * prints the parsed program back as FSL instead of checking it. Returns the
+ * exit code for main. */
 static int compile(const char *path, const char *source, bool print_ast) {
     Parser parser;
     Program program;
+    SemanticError error;
     int result = 0;
 
     parser_init(&parser, source);
@@ -25,9 +28,13 @@ static int compile(const char *path, const char *source, bool print_ast) {
         result = EXIT_BAD_SOURCE;
     } else if (print_ast) {
         ast_print_program(&program, stdout);
+    } else if (!semantic_check(&program, &error)) {
+        fprintf(stderr, "%s: ", path);
+        semantic_print_error(&error, stderr);
+        result = EXIT_BAD_SOURCE;
     } else {
         /* Writing the output files will go here (Phase 4). */
-        printf("%s: no syntax errors\n", path);
+        printf("%s: no errors found\n", path);
     }
 
     program_free(&program);  /* needed even after a failed parse */
