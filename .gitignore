@@ -2,3 +2,4 @@ fslc
 test_runner
 *.o
 *.dSYM/
+DESIGN.md

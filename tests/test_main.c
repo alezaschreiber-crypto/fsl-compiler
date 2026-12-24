@@ -4,6 +4,7 @@
 #include "scanner.h"
 #include "file_util.h"
 #include "ast.h"
+#include "ast_print.h"
 #include "parser.h"
 
 static int checks_run = 0;
@@ -1116,7 +1117,7 @@ static void test_expr_error_reports_line(void) {
     Parser parser;
     Expr *e = parse_expr_source("a +\n\n)", &parser);
     CHECK(e == NULL);
-    CHECK(parser.error_line == 3);
+    CHECK(parser.error_line == 1);  /* the line that ends with `+` */
 }
 /* ---- parsing: statements and blocks ---- */
 
@@ -1294,7 +1295,7 @@ static void test_block_assignment_missing_value_reports_line(void) {
     Parser parser;
     Stmt *block = NULL;
     CHECK(!parse_block_source("{\n a = 1\n b =\n}", &parser, &block));
-    CHECK(parser.error_line == 4);
+    CHECK(parser.error_line == 3);  /* the line of `b =` */
     CHECK(strstr(parser.error_message, "Expect an expression") != NULL);
 }
 
@@ -1485,7 +1486,7 @@ static void test_parse_handler_error_in_body_reports_its_line(void) {
     Program program;
     CHECK(!parse_source("machine t\non c {\n x = 1\n y =\n}",
                         &parser, &program));
-    CHECK(parser.error_line == 5);
+    CHECK(parser.error_line == 4);  /* the line of `y =` */
     program_free(&program);
 }
 
@@ -1823,6 +1824,289 @@ static void test_parse_program_with_match_assert_and_run(void) {
     CHECK(program.asserts != NULL);
     program_free(&program);
 }
+/* ---- printing the AST ---- */
+
+#define PRINT_BUFFER_SIZE 4096
+
+/* Parses `source` and stores the printed program in `buffer`. Returns false
+ * if the source does not parse or the temporary file cannot be opened. */
+static bool print_to_buffer(const char *source, char buffer[PRINT_BUFFER_SIZE]) {
+    Parser parser;
+    Program program;
+    FILE *file = NULL;
+    buffer[0] = '\0';
+
+    bool ok = parse_source(source, &parser, &program);
+    if (ok) {
+        file = tmpfile();
+        ok = file != NULL;
+    }
+    if (ok) {
+        ast_print_program(&program, file);
+        rewind(file);
+        size_t length = fread(buffer, 1, PRINT_BUFFER_SIZE - 1, file);
+        buffer[length] = '\0';
+        fclose(file);
+    }
+    program_free(&program);
+    return ok;
+}
+
+/* True if printing `source`, parsing that text and printing it again gives
+ * the same text both times. */
+static bool round_trips(const char *source) {
+    char first[PRINT_BUFFER_SIZE];
+    char second[PRINT_BUFFER_SIZE];
+    return print_to_buffer(source, first) &&
+           print_to_buffer(first, second) &&
+           strcmp(first, second) == 0;
+}
+
+static void test_print_turnstile_exact_output(void) {
+    char text[PRINT_BUFFER_SIZE];
+    CHECK(print_to_buffer(
+        "machine turnstile\n"
+        "reg credit : 0..1 = 0   # a comment\n"
+        "reg locked : bool = true\n"
+        "on c {\n"
+        "  if credit == 1 { locked = false; credit = 0 }\n"
+        "  else { credit = credit + 1 }\n"
+        "}\n"
+        "on p { locked = true }\n"
+        "run \"ccp\"\n"
+        "assert final locked\n", text));
+    CHECK(strcmp(text,
+        "machine turnstile\n"
+        "\n"
+        "reg credit : 0..1 = 0\n"
+        "reg locked : bool = true\n"
+        "\n"
+        "on c {\n"
+        "  if credit == 1 {\n"
+        "    locked = false\n"
+        "    credit = 0\n"
+        "  } else {\n"
+        "    credit = credit + 1\n"
+        "  }\n"
+        "}\n"
+        "\n"
+        "on p {\n"
+        "  locked = true\n"
+        "}\n"
+        "\n"
+        "run \"ccp\"\n"
+        "\n"
+        "assert final locked\n") == 0);
+}
+
+static void test_print_machine_line_only(void) {
+    char text[PRINT_BUFFER_SIZE];
+    CHECK(print_to_buffer("machine t", text));
+    CHECK(strcmp(text, "machine t\n") == 0);
+}
+
+static void test_print_shows_expression_grouping(void) {
+    char text[PRINT_BUFFER_SIZE];
+    CHECK(print_to_buffer("machine t\nassert final a == b + 1", text));
+    CHECK(strstr(text, "assert final a == (b + 1)\n") != NULL);
+    CHECK(print_to_buffer("machine t\nassert final a - b - c", text));
+    CHECK(strstr(text, "assert final (a - b) - c\n") != NULL);
+    CHECK(print_to_buffer("machine t\nassert final a - (b - c)", text));
+    CHECK(strstr(text, "assert final a - (b - c)\n") != NULL);
+}
+
+static void test_print_unary_operators(void) {
+    char text[PRINT_BUFFER_SIZE];
+    CHECK(print_to_buffer("machine t\nassert final !(a && b)", text));
+    CHECK(strstr(text, "assert final !(a && b)\n") != NULL);
+    CHECK(print_to_buffer("machine t\nassert final !a && b", text));
+    CHECK(strstr(text, "assert final !a && b\n") != NULL);
+    CHECK(print_to_buffer("machine t\nassert final - -a == !!b", text));
+    CHECK(strstr(text, "assert final --a == !!b\n") != NULL);
+}
+
+static void test_print_match_pattern_has_its_slashes(void) {
+    char text[PRINT_BUFFER_SIZE];
+    CHECK(print_to_buffer("machine t\nmatch code /(a|b)+c?.*/", text));
+    CHECK(strstr(text, "match code /(a|b)+c?.*/\n") != NULL);
+}
+
+static void test_print_nested_repeat(void) {
+    char text[PRINT_BUFFER_SIZE];
+    CHECK(print_to_buffer(
+        "machine t\nrun \"c\" repeat 2 {\n \"p\" repeat 3 { \"a\" } }\n\"b\"",
+        text));
+    CHECK(strstr(text,
+        "run \"c\" repeat 2 { \"p\" repeat 3 { \"a\" } } \"b\"\n") != NULL);
+}
+
+static void test_print_empty_else_is_dropped(void) {
+    char text[PRINT_BUFFER_SIZE];
+    CHECK(print_to_buffer("machine t\non c { if a { x = 1 } else { } }", text));
+    CHECK(strstr(text, "else") == NULL);
+}
+
+static void test_print_round_trip_every_operator(void) {
+    CHECK(round_trips("machine t\nassert final a + 1 - 2 == b || c != d"));
+    CHECK(round_trips("machine t\nassert final a < 1 && b <= 2"));
+    CHECK(round_trips("machine t\nassert final a > 1 && b >= 2"));
+    CHECK(round_trips("machine t\nassert final !(a || -b == 0) && true"));
+}
+
+static void test_print_round_trip_nested_blocks(void) {
+    CHECK(round_trips(
+        "machine t\n"
+        "on a { if x { if y { z = 1 } else { z = 2; w = 3 } }\n q = 4 }\n"
+        "on b { if x { } else { z = 5 } }\n"
+        "on c { }\n"));
+}
+
+static void test_print_round_trip_program_with_every_item(void) {
+    CHECK(round_trips(
+        "machine door\n"
+        "assert final open == true\n"
+        "on b { open = code }\n"
+        "run repeat 2 { \"ab\" } \"\" \"c\"\n"
+        "match code /.*abc/\n"
+        "reg open : bool = false\n"
+        "reg n : 2..5 = 3\n"
+        "assert final n >= 2\n"));
+}
+
+/* ---- syntax errors report the right line and message ---- */
+
+/* True if parsing `source` fails with an error on `line` whose message
+ * contains `message`. Prints the actual result when it does not match. */
+static bool fails_with(const char *source, int line, const char *message) {
+    Parser parser;
+    Program program;
+    bool parsed = parse_source(source, &parser, &program);
+    program_free(&program);
+
+    if (!parsed && parser.error_line == line &&
+        strstr(parser.error_message, message) != NULL) {
+        return true;
+    }
+    if (parsed) {
+        printf("  expected an error on line %d, but it parsed\n", line);
+    } else {
+        printf("  expected line %d: ...%s...\n  but got  line %d: %s\n",
+               line, message, parser.error_line, parser.error_message);
+    }
+    return false;
+}
+
+static void test_syntax_error_line_counts_blank_lines_and_comments(void) {
+    CHECK(fails_with("# a comment\n\nmachine t\n\n# another\nreg x bool = true\n",
+                     6, "Expect ':'"));
+}
+
+static void test_syntax_error_first_item_is_not_machine(void) {
+    CHECK(fails_with("\n\nreg x : bool = true\n", 3, "machine NAME"));
+}
+
+static void test_syntax_error_extra_word_after_machine_name(void) {
+    CHECK(fails_with("machine t extra\n", 1, "Expect a declaration"));
+}
+
+static void test_syntax_error_assignment_outside_a_handler(void) {
+    CHECK(fails_with("machine t\nreg x : 0..1 = 0\nx = 1\n",
+                     3, "Expect a declaration"));
+}
+
+static void test_syntax_error_single_dot_in_range(void) {
+    CHECK(fails_with("machine t\n\nreg x : 0.3 = 1\n", 3, "'..'"));
+}
+
+static void test_syntax_error_wrong_kind_of_initial_value(void) {
+    CHECK(fails_with("machine t\nreg x : 0..3 = true\n",
+                     2, "Expect a number"));
+    CHECK(fails_with("machine t\nreg x : bool = 1\n",
+                     2, "Expect 'true' or 'false'"));
+}
+
+static void test_syntax_error_double_equals_in_assignment(void) {
+    CHECK(fails_with("machine t\non c {\n  x == 1\n}\n", 3, "Expect '='"));
+}
+
+static void test_syntax_error_two_statements_on_one_line(void) {
+    CHECK(fails_with("machine t\non c {\n  x = 1\n  y = 2 z = 3\n}\n",
+                     4, "between statements"));
+}
+
+static void test_syntax_error_else_without_if(void) {
+    CHECK(fails_with("machine t\non c {\n  else { x = 1 }\n}\n",
+                     3, "Expect a statement"));
+}
+
+static void test_syntax_error_deep_inside_nested_blocks(void) {
+    CHECK(fails_with("machine t\n"
+                     "on c {\n"
+                     "  if a {\n"
+                     "    if b {\n"
+                     "      x = 1 + * 2\n"
+                     "    }\n"
+                     "  }\n"
+                     "}\n", 5, "Unexpected character"));
+}
+
+static void test_syntax_error_handler_inside_handler(void) {
+    CHECK(fails_with("machine t\non c {\n  on p { }\n}\n",
+                     3, "Expect a statement"));
+}
+
+static void test_syntax_error_extra_closing_brace(void) {
+    CHECK(fails_with("machine t\non c { x = 1 }\n}\n",
+                     3, "Expect a declaration"));
+}
+
+static void test_syntax_error_single_ampersand_or_bar(void) {
+    CHECK(fails_with("machine t\non c {\n  x = a & b\n}\n", 3, "'&&'"));
+    CHECK(fails_with("machine t\non c {\n  x = a | b\n}\n", 3, "'||'"));
+}
+
+static void test_syntax_error_unterminated_run_string(void) {
+    CHECK(fails_with("machine t\n\nrun \"ab\n", 3, "Unterminated string"));
+}
+
+static void test_syntax_error_second_run_reports_its_own_line(void) {
+    CHECK(fails_with("machine t\nrun \"a\"\n\nrun \"b\"\n",
+                     4, "Only one 'run'"));
+}
+
+static void test_syntax_error_bad_item_inside_multiline_repeat(void) {
+    CHECK(fails_with("machine t\nrun repeat 2 {\n  \"a\"\n  x\n}\n",
+                     4, "repeat body"));
+}
+
+static void test_syntax_error_only_the_first_error_is_reported(void) {
+    CHECK(fails_with("machine t\nreg x : bool = true\n$\nreg y bool\n",
+                     3, "Unexpected character"));
+    CHECK(fails_with("machine t\non c { x 1 }\non p { y 2 }\n",
+                     2, "Expect '='"));
+}
+
+static void test_syntax_error_missing_at_end_of_line_blames_that_line(void) {
+    CHECK(fails_with("machine t\nreg x : 0..3\n\n\non c { }\n",
+                     2, "Expect '='"));
+    CHECK(fails_with("machine t\nreg x : bool =\n\non c { }\n",
+                     2, "Expect 'true' or 'false'"));
+    CHECK(fails_with("machine t\non c {\n  x = (1 + 2\n}\n", 3, "Expect ')'"));
+    CHECK(fails_with("machine t\nassert final\n\nrun \"a\"\n",
+                     2, "Expect an expression"));
+}
+
+static void test_syntax_error_missing_closing_brace_blames_last_code_line(void) {
+    CHECK(fails_with("machine t\non c {\n  x = 1\n\n# the end\n",
+                     3, "Expect '}'"));
+    CHECK(fails_with("machine t\nrun repeat 2 {\n  \"a\"\n\n\n",
+                     3, "Expect '}'"));
+}
+
+static void test_syntax_error_wrong_token_on_same_line_blames_that_line(void) {
+    CHECK(fails_with("machine t\nreg\nx bool = true\n", 3, "Expect ':'"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -2010,6 +2294,36 @@ int main(void) {
     RUN_TEST(test_parse_match_pattern_cannot_span_lines);
     RUN_TEST(test_parse_match_error_keeps_earlier_declarations_freeable);
     RUN_TEST(test_parse_program_with_match_assert_and_run);
+    RUN_TEST(test_print_turnstile_exact_output);
+    RUN_TEST(test_print_machine_line_only);
+    RUN_TEST(test_print_shows_expression_grouping);
+    RUN_TEST(test_print_unary_operators);
+    RUN_TEST(test_print_match_pattern_has_its_slashes);
+    RUN_TEST(test_print_nested_repeat);
+    RUN_TEST(test_print_empty_else_is_dropped);
+    RUN_TEST(test_print_round_trip_every_operator);
+    RUN_TEST(test_print_round_trip_nested_blocks);
+    RUN_TEST(test_print_round_trip_program_with_every_item);
+    RUN_TEST(test_syntax_error_line_counts_blank_lines_and_comments);
+    RUN_TEST(test_syntax_error_first_item_is_not_machine);
+    RUN_TEST(test_syntax_error_extra_word_after_machine_name);
+    RUN_TEST(test_syntax_error_assignment_outside_a_handler);
+    RUN_TEST(test_syntax_error_single_dot_in_range);
+    RUN_TEST(test_syntax_error_wrong_kind_of_initial_value);
+    RUN_TEST(test_syntax_error_double_equals_in_assignment);
+    RUN_TEST(test_syntax_error_two_statements_on_one_line);
+    RUN_TEST(test_syntax_error_else_without_if);
+    RUN_TEST(test_syntax_error_deep_inside_nested_blocks);
+    RUN_TEST(test_syntax_error_handler_inside_handler);
+    RUN_TEST(test_syntax_error_extra_closing_brace);
+    RUN_TEST(test_syntax_error_single_ampersand_or_bar);
+    RUN_TEST(test_syntax_error_unterminated_run_string);
+    RUN_TEST(test_syntax_error_second_run_reports_its_own_line);
+    RUN_TEST(test_syntax_error_bad_item_inside_multiline_repeat);
+    RUN_TEST(test_syntax_error_only_the_first_error_is_reported);
+    RUN_TEST(test_syntax_error_missing_at_end_of_line_blames_that_line);
+    RUN_TEST(test_syntax_error_missing_closing_brace_blames_last_code_line);
+    RUN_TEST(test_syntax_error_wrong_token_on_same_line_blames_that_line);
 
     
 

@@ -1,14 +1,42 @@
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "ast.h"
+#include "ast_print.h"
 #include "file_util.h"
+#include "parser.h"
 #include "scanner.h"
-#include <stdbool.h>
+
 #define EXIT_BAD_SOURCE 65  /* the FSL program has errors */
+
+/* Parses `source`, which was read from `path`. With `print_ast`, prints the
+ * parsed program back as FSL. Returns the exit code for main. */
+static int compile(const char *path, const char *source, bool print_ast) {
+    Parser parser;
+    Program program;
+    int result = 0;
+
+    parser_init(&parser, source);
+    if (!parser_parse_program(&parser, &program)) {
+        fprintf(stderr, "%s: ", path);
+        parser_print_error(&parser, stderr);
+        result = EXIT_BAD_SOURCE;
+    } else if (print_ast) {
+        ast_print_program(&program, stdout);
+    } else {
+        /* Writing the output files will go here (Phase 4). */
+        printf("%s: no syntax errors\n", path);
+    }
+
+    program_free(&program);  /* needed even after a failed parse */
+    return result;
+}
 
 int main(int argc, char *argv[]) {
     bool dump_tokens = false;
+    bool print_ast = false;
     const char *path = NULL;
 
     if (argc == 2) {
@@ -16,8 +44,11 @@ int main(int argc, char *argv[]) {
     } else if (argc == 3 && strcmp(argv[1], "--tokens") == 0) {
         dump_tokens = true;
         path = argv[2];
+    } else if (argc == 3 && strcmp(argv[1], "--ast") == 0) {
+        print_ast = true;
+        path = argv[2];
     } else {
-        fprintf(stderr, "Usage: %s [--tokens] file.fsl\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--tokens | --ast] file.fsl\n", argv[0]);
         return EXIT_USAGE;
     }
 
@@ -34,7 +65,7 @@ int main(int argc, char *argv[]) {
             result = EXIT_BAD_SOURCE;
         }
     } else {
-        printf("%s", source);
+        result = compile(path, source, print_ast);
     }
 
     free(source);

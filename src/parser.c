@@ -21,6 +21,20 @@ void parser_error_at_current(Parser *parser, const char *message) {
 void parser_error_at_previous(Parser *parser, const char *message) {
     record_error(parser, parser->previous.line, message);
 }
+
+/* Reports that something expected is missing. If the next token is on a later
+ * line, the mistake is at the end of the line just read, so blame that line.
+ * Otherwise blame the current token. Before anything has been consumed,
+ * `previous` is only a placeholder (TOKEN_EOF), so it is never blamed. */
+static void error_missing(Parser *parser, const char *message) {
+    if (parser->previous.type != TOKEN_EOF &&
+        parser->current.line > parser->previous.line) {
+        parser_error_at_previous(parser, message);
+    } else {
+        parser_error_at_current(parser, message);
+    }
+}
+
 /* The scanner's error token points at its message text. Records that text
  * as a parser error at the token's line. */
 static void record_scanner_error(Parser *parser) {
@@ -73,7 +87,7 @@ bool parser_consume(Parser *parser, TokenType type, const char *message) {
         parser_advance(parser);
         return true;
     }
-    parser_error_at_current(parser, message);
+    error_missing(parser, message);
     return false;
 }
 
@@ -172,7 +186,7 @@ static void parse_reg_declaration(Parser *parser, Program *program) { //called w
         } else if (parser_match(parser, TOKEN_FALSE)) {
             decl = decl_bool_reg(name.start, name.length, false, line);
         } else {
-            parser_error_at_current(
+            error_missing(
                 parser, "Expect 'true' or 'false' as the initial value.");
             return;
         }
@@ -281,7 +295,7 @@ static Expr *parse_primary(Parser *parser) {
         }
         return inner;
     }
-    parser_error_at_current(parser, "Expect an expression.");
+    error_missing(parser, "Expect an expression.");
     return NULL;
 }
 
@@ -594,7 +608,7 @@ static RunItem *parse_run_items(Parser *parser, bool inside_repeat) {
     }
 
     if (inside_repeat && parser_check(parser, TOKEN_EOF)) {
-        parser_error_at_current(parser, "Expect '}' after repeat items.");
+        error_missing(parser, "Expect '}' after repeat items.");
         run_free(head);
         return NULL;
     }

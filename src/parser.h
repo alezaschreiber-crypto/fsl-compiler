@@ -35,8 +35,9 @@ bool parser_check(const Parser *parser, TokenType type);
  * Otherwise returns false and consumes nothing. */
 bool parser_match(Parser *parser, TokenType type);
 
-/* Consumes a token of the given type, or reports `message` as an error at
- * the current token. Returns true on success. */
+/* Consumes a token of the given type, or reports `message` as an error.
+ * The error is on the current token's line, or on the previous token's line
+ * if the current token is on a later one. Returns true on success. */
 bool parser_consume(Parser *parser, TokenType type, const char *message);
 
 /* Records an error at the line of the current / previous token.
