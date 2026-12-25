@@ -2377,6 +2377,93 @@ static void test_check_duplicate_is_reported_before_bad_initial_value(void) {
                            "reg x : 0..1 = 0\n", 3, "already declared"));
 }
 
+static void test_check_accepts_register_declared_after_its_handler(void) {
+    CHECK(passes_checks("machine t\non c { x = 1 }\nreg x : 0..1 = 0\n"));
+}
+
+static void test_check_accepts_reading_a_match_register(void) {
+    CHECK(passes_checks("machine t\n"
+                        "reg open : bool = false\n"
+                        "match code /ab/\n"
+                        "on b { open = code }\n"));
+}
+
+static void test_check_undeclared_register_assigned(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 0\n"
+                           "on c {\n"
+                           "  x = 1\n"
+                           "  y = 1\n"
+                           "}\n", 5, "'y' is not declared"));
+}
+
+static void test_check_undeclared_register_in_assigned_value(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 0\n"
+                           "on c { x = x + y }\n", 3, "'y' is not declared"));
+}
+
+static void test_check_undeclared_register_under_unary_operator(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg a : bool = true\n"
+                           "on c { a = !b }\n", 3, "'b' is not declared"));
+}
+
+static void test_check_undeclared_register_in_if_condition(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 0\n"
+                           "on c {\n"
+                           "  if y == 1 { x = 1 }\n"
+                           "}\n", 4, "'y' is not declared"));
+}
+
+static void test_check_undeclared_register_in_then_and_else(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 0\n"
+                           "on c {\n"
+                           "  if x == 1 {\n"
+                           "    y = 1\n"
+                           "  }\n"
+                           "}\n", 5, "'y' is not declared"));
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 0\n"
+                           "on c {\n"
+                           "  if x == 1 { x = 0 }\n"
+                           "  else {\n"
+                           "    z = 1\n"
+                           "  }\n"
+                           "}\n", 6, "'z' is not declared"));
+}
+
+static void test_check_undeclared_register_in_later_handler(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 0\n"
+                           "on a { x = 1 }\n"
+                           "on b { y = 1 }\n", 4, "'y' is not declared"));
+}
+
+static void test_check_undeclared_register_in_assert(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 0\n"
+                           "run \"a\"\n"
+                           "assert final x == 0\n"
+                           "assert final y == 0\n", 5, "'y' is not declared"));
+}
+
+static void test_check_undeclared_register_case_matters(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg credit : 0..1 = 0\n"
+                           "on c { Credit = 1 }\n",
+                           3, "'Credit' is not declared"));
+}
+
+static void test_check_undeclared_reports_leftmost_name_first(void) {
+    CHECK(check_fails_with("machine t\non c { a = b + d }\n", 2, "'a'"));
+    CHECK(check_fails_with("machine t\n"
+                           "reg a : 0..1 = 0\n"
+                           "on c { a = b + d }\n", 3, "'b'"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -2618,6 +2705,17 @@ int main(void) {
     RUN_TEST(test_check_backwards_range);
     RUN_TEST(test_check_bad_initial_value_after_good_registers);
     RUN_TEST(test_check_duplicate_is_reported_before_bad_initial_value);
+    RUN_TEST(test_check_accepts_register_declared_after_its_handler);
+    RUN_TEST(test_check_accepts_reading_a_match_register);
+    RUN_TEST(test_check_undeclared_register_assigned);
+    RUN_TEST(test_check_undeclared_register_in_assigned_value);
+    RUN_TEST(test_check_undeclared_register_under_unary_operator);
+    RUN_TEST(test_check_undeclared_register_in_if_condition);
+    RUN_TEST(test_check_undeclared_register_in_then_and_else);
+    RUN_TEST(test_check_undeclared_register_in_later_handler);
+    RUN_TEST(test_check_undeclared_register_in_assert);
+    RUN_TEST(test_check_undeclared_register_case_matters);
+    RUN_TEST(test_check_undeclared_reports_leftmost_name_first);
 
     
 
