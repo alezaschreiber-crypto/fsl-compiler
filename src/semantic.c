@@ -112,6 +112,171 @@ static bool check_undeclared_registers(const SymbolTable *table, //the main prog
     return true;
 }
 
+/* ---- every value must have the right type ---- */
+
+static const char *type_name(ValueType type) {
+    return type == TYPE_BOOL ? "bool" : "number";
+}
+
+static bool find_expr_type(const SymbolTable *table, const Expr *expr,
+                           ValueType *type, SemanticError *error);
+
+/* Checks that `expr` has the type `needed`. `user` is the operator or
+ * keyword that needs it, for the error message on `line`. */
+static bool check_expr_type(const SymbolTable *table, const Expr *expr,
+                            ValueType needed, const char *user, int line,
+                            SemanticError *error) {
+    ValueType actual;
+    if (!find_expr_type(table, expr, &actual, error)) {
+        return false;
+    }
+    if (actual != needed) {
+        error->line = line;
+        snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                 "'%s' needs a %s, but got a %s.",
+                 user, type_name(needed), type_name(actual));
+        return false;
+    }
+    return true;
+}
+
+/* == and != work on two numbers or on two bools, but not on a mix. */
+static bool check_equality_types(const SymbolTable *table, const Expr *expr,
+                                 SemanticError *error) {
+    ValueType left;
+    ValueType right;
+    if (!find_expr_type(table, expr->left, &left, error) ||
+        !find_expr_type(table, expr->right, &right, error)) {
+        return false;
+    }
+    if (left != right) {
+        error->line = expr->line;
+        snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                 "'%s' cannot compare a %s with a %s.",
+                 operator_text(expr->op), type_name(left), type_name(right));
+        return false;
+    }
+    return true;
+}
+
+/* Checks the types inside a unary or binary expression, and stores the type
+ * of its result in *type. */
+static bool find_operator_type(const SymbolTable *table, const Expr *expr,
+                               ValueType *type, SemanticError *error) {
+    ValueType operand;  /* the type that both sides must have */
+
+    switch (expr->op) {
+        case OP_EQ: case OP_NE:
+            *type = TYPE_BOOL;
+            return check_equality_types(table, expr, error);
+        case OP_ADD: case OP_SUB: case OP_NEG:
+            operand = TYPE_NUMBER;
+            *type = TYPE_NUMBER;
+            break;
+        case OP_LT: case OP_LE: case OP_GT: case OP_GE:
+            operand = TYPE_NUMBER;
+            *type = TYPE_BOOL;
+            break;
+        default:  /* OP_AND, OP_OR, OP_NOT */
+            operand = TYPE_BOOL;
+            *type = TYPE_BOOL;
+            break;
+    }
+
+    const char *symbol = operator_text(expr->op);
+    if (!check_expr_type(table, expr->left, operand, symbol, expr->line,
+                         error)) {
+        return false;
+    }
+    /* A unary operator has no right side. */
+    return expr->kind == EXPR_UNARY ||
+           check_expr_type(table, expr->right, operand, symbol, expr->line,
+                           error);
+}
+
+/* Works out the type of `expr` and stores it in *type. Returns false after
+ * describing the problem if a type inside `expr` is wrong. Every register
+ * must already be known to exist (see check_undeclared_registers). */
+static bool find_expr_type(const SymbolTable *table, const Expr *expr,
+                           ValueType *type, SemanticError *error) {
+    switch (expr->kind) {
+        case EXPR_NUMBER:
+            *type = TYPE_NUMBER;
+            return true;
+        case EXPR_BOOL:
+            *type = TYPE_BOOL;
+            return true;
+        case EXPR_REGISTER:
+            *type = symbol_table_find(table, expr->name)->type;
+            return true;
+        default:  /* EXPR_UNARY, EXPR_BINARY */
+            return find_operator_type(table, expr, type, error);
+    }
+}
+
+/* The target must be writable and have the same type as the value. */
+static bool check_assignment_types(const SymbolTable *table, const Stmt *stmt,
+                                   SemanticError *error) {
+    const Symbol *target = symbol_table_find(table, stmt->target); //left side
+    if (target->is_match) { //check if assignment is to a match register
+        error->line = stmt->line;
+        snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                 "Cannot assign to '%s': '%s' is a match register, "
+                 "which is read-only.", target->name, target->name);
+        return false;
+    }
+
+    ValueType value;
+    if (!find_expr_type(table, stmt->value, &value, error)) { //find right side's type 
+        return false;
+    }
+    if (value != target->type) { //compare the two 
+        error->line = stmt->line;
+        snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                 "Cannot assign a %s to %s register '%s'.",
+                 type_name(value), type_name(target->type), target->name);
+        return false;
+    }
+    return true;
+}
+
+/* Checks the types in a list of statements, including nested blocks. */
+static bool check_stmt_types(const SymbolTable *table, const Stmt *stmt,
+                             SemanticError *error) {
+    for (; stmt != NULL; stmt = stmt->next) {
+        bool ok;
+        if (stmt->kind == STMT_ASSIGN) {
+            ok = check_assignment_types(table, stmt, error);
+        } else {  /* STMT_IF */
+            ok = check_expr_type(table, stmt->condition, TYPE_BOOL, "if",
+                                 stmt->line, error) &&
+                 check_stmt_types(table, stmt->then_branch, error) &&
+                 check_stmt_types(table, stmt->else_branch, error);
+        }
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Checks the types in every handler and assert. */
+static bool check_types(const SymbolTable *table, const Program *program,
+                        SemanticError *error) {
+    for (const Handler *h = program->handlers; h != NULL; h = h->next) {
+        if (!check_stmt_types(table, h->body, error)) {
+            return false;
+        }
+    }
+    for (const Assertion *a = program->asserts; a != NULL; a = a->next) {
+        if (!check_expr_type(table, a->expr, TYPE_BOOL, "assert", a->line,
+                             error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool semantic_check(const Program *program, SemanticError *error) {
     error->line = 0;
     error->message[0] = '\0';
@@ -125,7 +290,8 @@ bool semantic_check(const Program *program, SemanticError *error) {
     /* Later steps add more checks here, joined with &&. */
     bool ok = check_duplicate_registers(&table, error) &&
               check_initial_values(program->decls, error) &&
-              check_undeclared_registers(&table, program, error);
+              check_undeclared_registers(&table, program, error) &&
+              check_types(&table, program, error);
 
     symbol_table_free(&table);
     return ok;

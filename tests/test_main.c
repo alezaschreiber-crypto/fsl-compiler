@@ -2464,6 +2464,118 @@ static void test_check_undeclared_reports_leftmost_name_first(void) {
                            "on c { a = b + d }\n", 3, "'b'"));
 }
 
+/* Registers used by the type tests: numbers x and y, bools a and b, and the
+ * match register m. They take up lines 1 to 6, so a handler starts on 7. */
+#define TYPE_TEST_REGISTERS     \
+    "machine t\n"               \
+    "reg x : 0..3 = 0\n"        \
+    "reg y : 0..3 = 0\n"        \
+    "reg a : bool = true\n"     \
+    "reg b : bool = true\n"     \
+    "match m /ab/\n"
+
+static void test_check_types_accepts_every_operator(void) {
+    CHECK(passes_checks(TYPE_TEST_REGISTERS
+                        "on c {\n"
+                        "  x = x + y - 1\n"
+                        "  x = -y\n"
+                        "  a = x < y\n"
+                        "  a = x <= y\n"
+                        "  a = x > y\n"
+                        "  a = x >= y\n"
+                        "  a = x == y\n"
+                        "  a = x != y\n"
+                        "  a = a == b\n"
+                        "  a = a != b\n"
+                        "  a = a && b || !m\n"
+                        "}\n"));
+}
+
+static void test_check_types_accepts_nested_expression(void) {
+    CHECK(passes_checks(TYPE_TEST_REGISTERS
+                        "on c { if (x + 1 == y) == (a || m) { x = 1 } }\n"));
+}
+
+static void test_check_types_arithmetic_needs_numbers(void) {
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { x = true + 1 }\n",
+                           7, "'+' needs a number, but got a bool"));
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { x = x - a }\n",
+                           7, "'-' needs a number, but got a bool"));
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { x = -a }\n",
+                           7, "'-' needs a number, but got a bool"));
+}
+
+static void test_check_types_ordering_needs_numbers(void) {
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { a = a < b }\n",
+                           7, "'<' needs a number, but got a bool"));
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { a = x >= m }\n",
+                           7, "'>=' needs a number, but got a bool"));
+}
+
+static void test_check_types_logic_needs_bools(void) {
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { a = x && b }\n",
+                           7, "'&&' needs a bool, but got a number"));
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { a = a || 1 }\n",
+                           7, "'||' needs a bool, but got a number"));
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { a = !x }\n",
+                           7, "'!' needs a bool, but got a number"));
+}
+
+static void test_check_types_equality_needs_matching_types(void) {
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { a = x == true }\n",
+                           7, "'==' cannot compare a number with a bool"));
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { a = a != 1 }\n",
+                           7, "'!=' cannot compare a bool with a number"));
+}
+
+static void test_check_types_chained_comparison_is_an_error(void) {
+    /* 1 < x < 3 means (1 < x) < 3, which compares a bool with a number */
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { a = 1 < x < 3 }\n",
+                           7, "'<' needs a number, but got a bool"));
+}
+
+static void test_check_types_if_condition_must_be_bool(void) {
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c {\n  if x { y = 1 }\n}\n",
+                           8, "'if' needs a bool, but got a number"));
+}
+
+static void test_check_types_assert_must_be_bool(void) {
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS
+                           "run \"c\"\nassert final x + 1\n",
+                           8, "'assert' needs a bool, but got a number"));
+}
+
+static void test_check_types_assignment_must_match_register(void) {
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { x = true }\n",
+                           7, "Cannot assign a bool to number register 'x'"));
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { a = 1 }\n",
+                           7, "Cannot assign a number to bool register 'a'"));
+}
+
+static void test_check_types_match_register_is_read_only(void) {
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS "on c { m = true }\n",
+                           7, "'m' is a match register"));
+}
+
+static void test_check_types_error_inside_nested_blocks(void) {
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS
+                           "on c {\n"
+                           "  if a {\n"
+                           "    x = 1\n"
+                           "  } else {\n"
+                           "    if b {\n"
+                           "      x = false\n"
+                           "    }\n"
+                           "  }\n"
+                           "}\n", 12, "Cannot assign a bool"));
+}
+
+static void test_check_undeclared_is_reported_before_wrong_type(void) {
+    CHECK(check_fails_with(TYPE_TEST_REGISTERS
+                           "on c {\n  x = true\n  z = 1\n}\n",
+                           9, "'z' is not declared"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -2716,6 +2828,19 @@ int main(void) {
     RUN_TEST(test_check_undeclared_register_in_assert);
     RUN_TEST(test_check_undeclared_register_case_matters);
     RUN_TEST(test_check_undeclared_reports_leftmost_name_first);
+    RUN_TEST(test_check_types_accepts_every_operator);
+    RUN_TEST(test_check_types_accepts_nested_expression);
+    RUN_TEST(test_check_types_arithmetic_needs_numbers);
+    RUN_TEST(test_check_types_ordering_needs_numbers);
+    RUN_TEST(test_check_types_logic_needs_bools);
+    RUN_TEST(test_check_types_equality_needs_matching_types);
+    RUN_TEST(test_check_types_chained_comparison_is_an_error);
+    RUN_TEST(test_check_types_if_condition_must_be_bool);
+    RUN_TEST(test_check_types_assert_must_be_bool);
+    RUN_TEST(test_check_types_assignment_must_match_register);
+    RUN_TEST(test_check_types_match_register_is_read_only);
+    RUN_TEST(test_check_types_error_inside_nested_blocks);
+    RUN_TEST(test_check_undeclared_is_reported_before_wrong_type);
 
     
 

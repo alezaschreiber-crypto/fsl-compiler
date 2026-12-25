@@ -148,6 +148,9 @@ Assertion *assertion_new(Expr *expr, int line);
 
 void program_init(Program *program);
 
+/* Returns the symbol for `op` as it is written in FSL, such as "+". */
+const char *operator_text(Operator op);
+
 /* Returns a heap copy of the first `length` characters of `text` as a
  * null-terminated string, or NULL if allocation fails. */
 char *copy_text(const char *text, int length);

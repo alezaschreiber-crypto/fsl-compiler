@@ -28,6 +28,24 @@ static Expr *new_expr(ExprKind kind, int line) { //to build an expression node
 
 /* ---- expressions ---- */
 
+const char *operator_text(Operator op) {
+    switch (op) {
+        case OP_ADD: return "+";
+        case OP_SUB: return "-";
+        case OP_EQ:  return "==";
+        case OP_NE:  return "!=";
+        case OP_LT:  return "<";
+        case OP_LE:  return "<=";
+        case OP_GT:  return ">";
+        case OP_GE:  return ">=";
+        case OP_AND: return "&&";
+        case OP_OR:  return "||";
+        case OP_NOT: return "!";
+        case OP_NEG: return "-";
+    }
+    return "?";  /* unreachable: every Operator is handled above */
+}
+
 Expr *expr_number(int value, int line) {
     Expr *expr = new_expr(EXPR_NUMBER, line);
     if (expr != NULL) { //if allocation succeeded

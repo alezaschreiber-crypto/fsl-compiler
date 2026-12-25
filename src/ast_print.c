@@ -8,25 +8,6 @@ static void print_indent(int depth, FILE *out) {
 
 /* ---- expressions ---- */
 
-/* Returns the symbol for `op` as it is written in FSL. */
-static const char *operator_text(Operator op) {
-    switch (op) {
-        case OP_ADD: return "+";
-        case OP_SUB: return "-";
-        case OP_EQ:  return "==";
-        case OP_NE:  return "!=";
-        case OP_LT:  return "<";
-        case OP_LE:  return "<=";
-        case OP_GT:  return ">";
-        case OP_GE:  return ">=";
-        case OP_AND: return "&&";
-        case OP_OR:  return "||";
-        case OP_NOT: return "!";
-        case OP_NEG: return "-";
-    }
-    return "?";  /* unreachable: every Operator is handled above */
-}
-
 static void print_expr(const Expr *expr, FILE *out);
 
 /* Prints an expression that sits inside another one. A binary expression
