@@ -9,6 +9,7 @@
 #include "evaluate.h"
 #include "execute.h"
 #include "machine.h"
+#include "output.h"
 #include "parser.h"
 #include "semantic.h"
 #include "state.h"
@@ -3168,6 +3169,69 @@ static void test_machine_large_range_with_few_states(void) {
                           "on a { x = 7 }\n", "0:a>1 1:a>1 "));
 }
 
+/* ---- output files ---- */
+
+#define OUTPUT_BUFFER_SIZE 1000
+
+/* Compiles `source` and stores what would go in the .fsm and .inputs files. */
+static bool write_to_buffers(const char *source, char fsm[OUTPUT_BUFFER_SIZE],
+                             char inputs[OUTPUT_BUFFER_SIZE]) {
+    Parser parser;
+    Program program;
+    Machine machine;
+    fsm[0] = '\0';
+    inputs[0] = '\0';
+
+    bool ok = build_machine(source, &machine);
+    ok = parse_source(source, &parser, &program) && ok;
+    FILE *fsm_file = tmpfile();
+    FILE *inputs_file = tmpfile();
+    ok = ok && fsm_file != NULL && inputs_file != NULL;
+    if (ok) {
+        write_fsm(&machine, fsm_file);
+        rewind(fsm_file);
+        fsm[fread(fsm, 1, OUTPUT_BUFFER_SIZE - 1, fsm_file)] = '\0';
+
+        write_inputs(program.run, inputs_file);
+        rewind(inputs_file);
+        inputs[fread(inputs, 1, OUTPUT_BUFFER_SIZE - 1, inputs_file)] = '\0';
+    }
+
+    if (fsm_file != NULL) {
+        fclose(fsm_file);
+    }
+    if (inputs_file != NULL) {
+        fclose(inputs_file);
+    }
+    machine_free(&machine);
+    program_free(&program);
+    return ok;
+}
+
+static void test_write_turnstile(void) {
+    char fsm[OUTPUT_BUFFER_SIZE];
+    char inputs[OUTPUT_BUFFER_SIZE];
+    CHECK(write_to_buffers(TURNSTILE "run \"ccp\"\n", fsm, inputs));
+    CHECK(strcmp(fsm, "0:c>1\n0:p>0\n1:c>2\n1:p>1\n"
+                      "2:c>3\n2:p>0\n3:c>2\n3:p>1\n") == 0);
+    CHECK(strcmp(inputs, "c\nc\np\n") == 0);
+}
+
+static void test_write_inputs_joins_run_strings(void) {
+    char fsm[OUTPUT_BUFFER_SIZE];
+    char inputs[OUTPUT_BUFFER_SIZE];
+    CHECK(write_to_buffers("machine t\nrun \"ab\" \"\" \"c\"\n", fsm, inputs));
+    CHECK(strcmp(inputs, "a\nb\nc\n") == 0);
+}
+
+static void test_write_nothing_without_letters_or_run(void) {
+    char fsm[OUTPUT_BUFFER_SIZE];
+    char inputs[OUTPUT_BUFFER_SIZE];
+    CHECK(write_to_buffers("machine t\n", fsm, inputs));
+    CHECK(strcmp(fsm, "") == 0);
+    CHECK(strcmp(inputs, "") == 0);
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -3486,6 +3550,10 @@ int main(void) {
     RUN_TEST(test_machine_with_exactly_100_transitions);
     RUN_TEST(test_machine_over_the_transition_limit);
     RUN_TEST(test_machine_large_range_with_few_states);
+
+    RUN_TEST(test_write_turnstile);
+    RUN_TEST(test_write_inputs_joins_run_strings);
+    RUN_TEST(test_write_nothing_without_letters_or_run);
 
     
 

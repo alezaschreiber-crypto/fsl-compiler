@@ -7,23 +7,61 @@
 #include "ast_print.h"
 #include "file_util.h"
 #include "machine.h"
+#include "output.h"
 #include "parser.h"
 #include "scanner.h"
 #include "semantic.h"
 
 #define EXIT_BAD_SOURCE 65     /* the FSL program has errors */
 #define EXIT_OUT_OF_MEMORY 71
+#define EXIT_CANT_WRITE 73    /* an output file could not be written */
 
-/* Builds the state machine for a program that has no errors in its source.
- * Returns the exit code for main. */
+/* Reports the first feature that Phase 5 still has to add, so that such a
+ * program is rejected instead of getting wrong output files. Returns true if
+ * there is one. TODO: remove each check when its feature works. */
+static bool uses_unfinished_feature(const char *path, const Program *program) {
+    const char *feature = NULL;
+    int line = 0;
+
+    for (const Decl *d = program->decls; d != NULL; d = d->next) {
+        if (d->kind == DECL_MATCH && feature == NULL) {
+            feature = "match";
+            line = d->line;
+        }
+    }
+    for (const RunItem *item = program->run; item != NULL; item = item->next) {
+        if (item->kind == RUN_REPEAT && feature == NULL) {
+            feature = "repeat";
+            line = item->line;
+        }
+    }
+    if (program->asserts != NULL && feature == NULL) {
+        feature = "assert";
+        line = program->asserts->line;
+    }
+
+    if (feature != NULL) {
+        fprintf(stderr, "%s: line %d: '%s' is not supported yet.\n",
+                path, line, feature);
+    }
+    return feature != NULL;
+}
+
+/* Builds the state machine for a program that has no errors in its source,
+ * and writes the output files next to `path`. Returns the exit code for main. */
 static int generate(const char *path, const Program *program) {
     Machine machine;
     int result = 0;
 
     switch (machine_build(&machine, program)) {
         case MACHINE_OK:
-            /* Writing the output files will go here (step 37). */
-            printf("%s: no errors found\n", path);
+            if (write_output_files(path, program, &machine)) {
+                printf("%s: compiled machine '%s'\n", path,
+                       program->machine_name);
+            } else {
+                fprintf(stderr, "%s: Cannot write the output files.\n", path);
+                result = EXIT_CANT_WRITE;
+            }
             break;
         case MACHINE_TOO_LARGE:
             fprintf(stderr, "%s: The machine needs more than %d "
@@ -59,6 +97,8 @@ static int compile(const char *path, const char *source, bool print_ast) {
     } else if (!semantic_check(&program, &error)) {
         fprintf(stderr, "%s: ", path);
         semantic_print_error(&error, stderr);
+        result = EXIT_BAD_SOURCE;
+    } else if (uses_unfinished_feature(path, &program)) {
         result = EXIT_BAD_SOURCE;
     } else {
         result = generate(path, &program);

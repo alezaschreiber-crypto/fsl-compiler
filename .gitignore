@@ -3,3 +3,5 @@ test_runner
 *.o
 *.dSYM/
 DESIGN.md
+examples/*.fsm
+examples/*.inputs

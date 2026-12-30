@@ -35,6 +35,16 @@ check_source() {
     check "$1" "$2" "$3" "$dir/program.fsl"
 }
 
+# check_file NAME FILE EXPECTED
+# Compares the contents of a file that fslc wrote.
+check_file() {
+    checks=$((checks + 1))
+    if [ ! -f "$dir/$2" ] || [ "$(cat "$dir/$2")" != "$3" ]; then
+        failed=$((failed + 1))
+        echo "  FAIL $1: $2 is missing or has the wrong contents"
+    fi
+}
+
 echo "running command line tests"
 
 # usage and file errors
@@ -43,9 +53,13 @@ check "unknown option" 64 "Usage:" --wrong file.fsl
 check "missing file" 74 "cannot read" "$dir/missing.fsl"
 
 # programs that work
-check_source "valid program" 0 "no errors found" 'reg x : 0..1 = 0
+check_source "valid program" 0 "compiled machine 't'" 'reg x : 0..1 = 0
 on c { x = 1 }
 run "c"'
+check_file "definition file" t.fsm '0:c>1
+1:c>1'
+check_file "inputs file" t.inputs 'c'
+rm -f "$dir/t.fsm" "$dir/t.inputs"
 check "ast option" 0 "machine t" --ast "$dir/program.fsl"
 check "tokens option" 0 "MACHINE" --tokens "$dir/program.fsl"
 
@@ -74,6 +88,12 @@ check_source "assert without run" 65 "line 2: 'assert' needs a 'run'" \
 check_source "too many transitions" 65 "needs more than 100 transitions" \
     'reg x : 0..100 = 0
 on a { x = x + 1 }'
+
+# a file that cannot be written, because a directory has its name
+mkdir "$dir/t.fsm"
+check_source "cannot write output" 73 "Cannot write the output files" \
+    'on c { }'
+rmdir "$dir/t.fsm"
 
 # an error must not leave any output files behind
 checks=$((checks + 1))
