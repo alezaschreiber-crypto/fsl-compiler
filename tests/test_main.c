@@ -2576,6 +2576,38 @@ static void test_check_undeclared_is_reported_before_wrong_type(void) {
                            9, "'z' is not declared"));
 }
 
+static void test_check_accepts_handlers_for_first_and_last_letter(void) {
+    CHECK(passes_checks("machine t\non a { }\non z { }\n"));
+}
+
+static void test_check_handler_uppercase_letter(void) {
+    CHECK(check_fails_with("machine t\n\non Z { }\n",
+                           3, "'Z' is not a lowercase letter"));
+}
+
+static void test_check_handler_more_than_one_letter(void) {
+    CHECK(check_fails_with("machine t\non ab { }\n",
+                           2, "'ab' is not a lowercase letter"));
+}
+
+static void test_check_handler_digit(void) {
+    CHECK(check_fails_with("machine t\non 5 { }\n",
+                           2, "'5' is not a lowercase letter"));
+}
+
+static void test_check_duplicate_handler(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "on c { }\n"
+                           "on p { }\n"
+                           "on c { }\n",
+                           4, "'c' already has a handler on line 2"));
+}
+
+static void test_check_bad_handler_letter_is_reported_before_its_body(void) {
+    CHECK(check_fails_with("machine t\non Z {\n  y = 1\n}\n",
+                           2, "'Z' is not a lowercase letter"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -2841,6 +2873,12 @@ int main(void) {
     RUN_TEST(test_check_types_match_register_is_read_only);
     RUN_TEST(test_check_types_error_inside_nested_blocks);
     RUN_TEST(test_check_undeclared_is_reported_before_wrong_type);
+    RUN_TEST(test_check_accepts_handlers_for_first_and_last_letter);
+    RUN_TEST(test_check_handler_uppercase_letter);
+    RUN_TEST(test_check_handler_more_than_one_letter);
+    RUN_TEST(test_check_handler_digit);
+    RUN_TEST(test_check_duplicate_handler);
+    RUN_TEST(test_check_bad_handler_letter_is_reported_before_its_body);
 
     
 

@@ -46,6 +46,43 @@ static bool check_initial_values(const Decl *decls, SemanticError *error) {
     return true;
 }
 
+/* ---- handlers ---- */
+
+#define ALPHABET_SIZE 26  /* the simulator accepts inputs 'a' to 'z' */
+
+/* True if `text` is exactly one letter from 'a' to 'z'. */
+static bool is_lowercase_letter(const char *text) {
+    return text[0] >= 'a' && text[0] <= 'z' && text[1] == '\0';
+}
+
+/* Every handler must be for a lowercase letter, and no letter may have two
+ * handlers. A duplicate is reported on the line of the second one. */
+static bool check_handlers(const Handler *handlers, SemanticError *error) {
+    /* The line of each letter's handler, or 0 if it has none so far. */
+    int handler_lines[ALPHABET_SIZE] = {0}; //one spot for each letter in alphabet
+
+    for (const Handler *h = handlers; h != NULL; h = h->next) {
+        if (!is_lowercase_letter(h->letter)) {
+            error->line = h->line;
+            snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                     "Handler input '%s' is not a lowercase letter.",
+                     h->letter);
+            return false;
+        }
+
+        int index = h->letter[0] - 'a';
+        if (handler_lines[index] != 0) {
+            error->line = h->line;
+            snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                     "Input '%s' already has a handler on line %d.",
+                     h->letter, handler_lines[index]);
+            return false;
+        }
+        handler_lines[index] = h->line; //store this letter's line in the array
+    }
+    return true;
+}
+
 /* ---- every register that is used must be declared ---- */
 
 /* Reports an error on `line` if no register is called `name`. */
@@ -290,6 +327,7 @@ bool semantic_check(const Program *program, SemanticError *error) {
     /* Later steps add more checks here, joined with &&. */
     bool ok = check_duplicate_registers(&table, error) &&
               check_initial_values(program->decls, error) &&
+              check_handlers(program->handlers, error) &&
               check_undeclared_registers(&table, program, error) &&
               check_types(&table, program, error);
 
