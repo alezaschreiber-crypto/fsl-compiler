@@ -1,0 +1,83 @@
+#!/bin/sh
+# Runs the real fslc program and checks its exit code and error message.
+# There is at least one case for every kind of error it can report so far.
+# Usage: tests/test_cli.sh path/to/fslc
+
+fslc=$1
+dir=$(mktemp -d) || exit 1
+trap 'rm -rf "$dir"' EXIT
+checks=0
+failed=0
+
+# check NAME EXPECTED_CODE EXPECTED_TEXT ARGUMENTS...
+# Runs fslc and compares its exit code and printed text.
+check() {
+    name=$1; code=$2; text=$3
+    shift 3
+    output=$("$fslc" "$@" 2>&1)
+    actual=$?
+    checks=$((checks + 1))
+    case $output in
+        *"$text"*) found=yes ;;
+        *)         found=no ;;
+    esac
+    if [ "$actual" -ne "$code" ] || [ "$found" = no ]; then
+        failed=$((failed + 1))
+        echo "  FAIL $name: expected exit $code and \"$text\""
+        echo "       got exit $actual and \"$output\""
+    fi
+}
+
+# check_source NAME EXPECTED_CODE EXPECTED_TEXT PROGRAM
+# Writes PROGRAM after a `machine t` line, then checks it.
+check_source() {
+    printf 'machine t\n%s\n' "$4" > "$dir/program.fsl"
+    check "$1" "$2" "$3" "$dir/program.fsl"
+}
+
+echo "running command line tests"
+
+# usage and file errors
+check "no arguments" 64 "Usage:"
+check "unknown option" 64 "Usage:" --wrong file.fsl
+check "missing file" 74 "cannot read" "$dir/missing.fsl"
+
+# programs that work
+check_source "valid program" 0 "no errors found" 'reg x : 0..1 = 0
+on c { x = 1 }
+run "c"'
+check "ast option" 0 "machine t" --ast "$dir/program.fsl"
+check "tokens option" 0 "MACHINE" --tokens "$dir/program.fsl"
+
+# errors in the FSL program
+check_source "syntax error" 65 "line 2: Expect ':'" 'reg x bool = true'
+check_source "undeclared register" 65 "line 2: Register 'y' is not declared" \
+    'on c { y = 1 }'
+check_source "register declared twice" 65 "line 3: Register 'x' is already" \
+    'reg x : 0..1 = 0
+reg x : 0..1 = 0'
+check_source "initial value outside range" 65 "line 2: Initial value 9" \
+    'reg x : 0..3 = 9'
+check_source "initial value of wrong type" 65 "line 2: Expect a number" \
+    'reg x : 0..3 = true'
+check_source "assigned value of wrong type" 65 "line 3: Cannot assign a bool" \
+    'reg x : 0..3 = 0
+on c { x = true }'
+check_source "handler for uppercase letter" 65 "line 2: Handler input 'Z'" \
+    'on Z { }'
+check_source "two handlers for a letter" 65 "line 3: Input 'c' already" \
+    'on c { }
+on c { }'
+check_source "bad run string" 65 "line 2: Run string" 'run "A"'
+check_source "assert without run" 65 "line 2: 'assert' needs a 'run'" \
+    'assert final true'
+
+# an error must not leave any output files behind
+checks=$((checks + 1))
+if [ "$(ls "$dir")" != "program.fsl" ]; then
+    failed=$((failed + 1))
+    echo "  FAIL files were written even though the program has an error"
+fi
+
+echo "$checks command line checks, $failed failed"
+[ "$failed" -eq 0 ]

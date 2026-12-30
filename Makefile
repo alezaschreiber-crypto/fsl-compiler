@@ -8,8 +8,9 @@ fslc: src/main.c $(LIB_SRC)
 test_runner: tests/test_main.c $(LIB_SRC)
 	$(CC) $(CFLAGS) -Isrc -o test_runner tests/test_main.c $(LIB_SRC)
 
-test: test_runner
+test: test_runner fslc
 	./test_runner
+	./tests/test_cli.sh ./fslc
 
 clean:
 	rm -f fslc test_runner
