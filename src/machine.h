@@ -1,0 +1,39 @@
+#ifndef MACHINE_H
+#define MACHINE_H
+
+#include <stdbool.h>
+
+#include "ast.h"
+#include "state.h"
+
+/* One arrow of the machine: reading `letter` in state number `from` leads
+ * to state number `to`. */
+typedef struct {
+    int from;
+    char letter;
+    int to;
+} Transition;
+
+/* The finished state machine. A state's number is its index in `states`,
+ * so states[0] holds the initial values. */
+typedef struct {
+    State *states;            /* heap array of `state_count` states */
+    int state_count;
+    Transition *transitions;  /* heap array, or NULL if there are none */
+    int transition_count;
+} Machine;
+
+/*
+ * Finds every state that `program` can reach, and one transition for each
+ * state and letter. New states are numbered in the order they are found,
+ * trying states in number order and letters in alphabetical order.
+ *
+ * The program must have passed semantic_check. Returns false if memory runs
+ * out, leaving the machine empty. The caller must call machine_free.
+ */
+bool machine_build(Machine *machine, const Program *program);
+
+/* Frees everything in the machine and leaves it empty. */
+void machine_free(Machine *machine);
+
+#endif

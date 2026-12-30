@@ -8,6 +8,7 @@
 #include "ast_print.h"
 #include "evaluate.h"
 #include "execute.h"
+#include "machine.h"
 #include "parser.h"
 #include "semantic.h"
 #include "state.h"
@@ -3009,6 +3010,111 @@ static void test_alphabet_can_be_empty_or_full(void) {
                        "abcdefghijklmnopqrstuvwxyz"));
 }
 
+/* ---- finding every state ---- */
+
+/* Parses, checks and builds the machine for `source`. The caller must free
+ * `machine`, even if this returns false. */
+static bool build_machine(const char *source, Machine *machine) {
+    Parser parser;
+    Program program;
+    SemanticError error;
+    *machine = (Machine){0};
+
+    bool ok = parse_source(source, &parser, &program) &&
+              semantic_check(&program, &error) &&
+              machine_build(machine, &program);
+    program_free(&program);
+    return ok;
+}
+
+/* True if the machine for `source` has exactly the transitions in
+ * `expected`, in the same order, written like "0:c>1 0:p>0 ". */
+static bool has_transitions(const char *source, const char *expected) {
+    Machine machine;
+    char actual[1000] = "";
+    size_t length = 0;
+
+    bool ok = build_machine(source, &machine);
+    for (int i = 0; i < machine.transition_count; i++) {
+        const Transition *t = &machine.transitions[i];
+        if (length < sizeof(actual)) {
+            length += (size_t)snprintf(actual + length,
+                                       sizeof(actual) - length, "%d:%c>%d ",
+                                       t->from, t->letter, t->to);
+        }
+    }
+    machine_free(&machine);
+    return ok && strcmp(actual, expected) == 0;
+}
+
+static void test_machine_turnstile_transitions(void) {
+    /* The output the handout expects. */
+    CHECK(has_transitions(TURNSTILE, "0:c>1 0:p>0 1:c>2 1:p>1 "
+                                     "2:c>3 2:p>0 3:c>2 3:p>1 "));
+}
+
+static void test_machine_turnstile_states(void) {
+    const int expected[4][2] = {{0, 1}, {1, 1}, {0, 0}, {1, 0}};
+    Machine machine;
+    CHECK(build_machine(TURNSTILE, &machine));
+    CHECK(machine.state_count == 4);
+    if (machine.state_count == 4) {
+        for (int i = 0; i < 4; i++) {
+            CHECK(machine.states[i].values[0] == expected[i][0]);
+            CHECK(machine.states[i].values[1] == expected[i][1]);
+        }
+    }
+    machine_free(&machine);
+}
+
+static void test_machine_numbers_states_by_letter_order(void) {
+    /* `b` is written first, but `a` is tried first, so x=1 is state 1. */
+    CHECK(has_transitions("machine t\n"
+                          "reg x : 0..2 = 0\n"
+                          "on b { x = 2 }\n"
+                          "on a { x = 1 }\n",
+                          "0:a>1 0:b>2 1:a>1 1:b>2 2:a>1 2:b>2 "));
+}
+
+static void test_machine_finishes_a_state_before_the_next(void) {
+    /* State 0 finds both 1 and 2 before state 1 finds 3. */
+    CHECK(has_transitions("machine t\n"
+                          "reg x : 0..3 = 0\n"
+                          "on a { if x == 0 { x = 1 } else { x = 3 } }\n"
+                          "on b { x = 2 }\n",
+                          "0:a>1 0:b>2 1:a>3 1:b>2 "
+                          "2:a>3 2:b>2 3:a>3 3:b>2 "));
+}
+
+static void test_machine_counter_wraps_back_to_the_start(void) {
+    CHECK(has_transitions("machine t\nreg x : 0..3 = 0\non a { x = x + 1 }\n",
+                          "0:a>1 1:a>2 2:a>3 3:a>0 "));
+}
+
+static void test_machine_leaves_out_unreachable_states(void) {
+    /* x can hold 0 to 9, but only 5 and 7 ever happen. */
+    CHECK(has_transitions("machine t\nreg x : 0..9 = 5\non a { x = 7 }\n",
+                          "0:a>1 1:a>1 "));
+}
+
+static void test_machine_letter_without_a_handler(void) {
+    CHECK(has_transitions("machine t\n"
+                          "reg x : 0..1 = 0\n"
+                          "on a { x = 1 }\n"
+                          "run \"az\"\n",
+                          "0:a>1 0:z>0 1:a>1 1:z>1 "));
+}
+
+static void test_machine_without_registers_or_letters(void) {
+    CHECK(has_transitions("machine t\non a { }\n", "0:a>0 "));
+
+    Machine machine;
+    CHECK(build_machine("machine t\nreg x : 0..3 = 2\n", &machine));
+    CHECK(machine.state_count == 1);  /* the initial state always exists */
+    CHECK(machine.transition_count == 0);
+    machine_free(&machine);
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -3315,6 +3421,15 @@ int main(void) {
     RUN_TEST(test_alphabet_combines_handlers_and_run);
     RUN_TEST(test_alphabet_looks_inside_nested_repeats);
     RUN_TEST(test_alphabet_can_be_empty_or_full);
+
+    RUN_TEST(test_machine_turnstile_transitions);
+    RUN_TEST(test_machine_turnstile_states);
+    RUN_TEST(test_machine_numbers_states_by_letter_order);
+    RUN_TEST(test_machine_finishes_a_state_before_the_next);
+    RUN_TEST(test_machine_counter_wraps_back_to_the_start);
+    RUN_TEST(test_machine_leaves_out_unreachable_states);
+    RUN_TEST(test_machine_letter_without_a_handler);
+    RUN_TEST(test_machine_without_registers_or_letters);
 
     
 
