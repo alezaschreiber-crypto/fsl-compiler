@@ -2608,6 +2608,62 @@ static void test_check_bad_handler_letter_is_reported_before_its_body(void) {
                            2, "'Z' is not a lowercase letter"));
 }
 
+static void test_check_accepts_run_without_assert(void) {
+    CHECK(passes_checks("machine t\nrun \"abz\"\n"));
+}
+
+static void test_check_accepts_assert_above_its_run(void) {
+    CHECK(passes_checks("machine t\n"
+                        "reg x : 0..1 = 0\n"
+                        "assert final x == 0\n"
+                        "run \"a\"\n"));
+}
+
+static void test_check_accepts_empty_run_string(void) {
+    CHECK(passes_checks("machine t\nrun \"\"\n"));
+}
+
+static void test_check_accepts_run_letter_without_a_handler(void) {
+    CHECK(passes_checks("machine t\non a { }\nrun \"ab\"\n"));
+}
+
+static void test_check_run_string_with_bad_character(void) {
+    CHECK(check_fails_with("machine t\nrun \"abC\"\n",
+                           2, "\"abC\" may only contain lowercase letters"));
+    CHECK(check_fails_with("machine t\nrun \"a1\"\n",
+                           2, "may only contain lowercase letters"));
+    CHECK(check_fails_with("machine t\nrun \"a b\"\n",
+                           2, "may only contain lowercase letters"));
+}
+
+static void test_check_run_bad_string_on_a_later_line(void) {
+    CHECK(check_fails_with("machine t\nrun \"ab\"\n    \"cd\"\n    \"E\"\n",
+                           4, "\"E\" may only contain"));
+}
+
+static void test_check_run_bad_string_inside_nested_repeat(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "run repeat 2 {\n"
+                           "  \"a\"\n"
+                           "  repeat 3 {\n"
+                           "    \"B\"\n"
+                           "  }\n"
+                           "}\n", 5, "\"B\" may only contain"));
+}
+
+static void test_check_run_bad_string_after_a_repeat(void) {
+    CHECK(check_fails_with("machine t\nrun repeat 2 { \"a\" }\n\"B\"\n",
+                           3, "\"B\" may only contain"));
+}
+
+static void test_check_assert_without_run(void) {
+    CHECK(check_fails_with("machine t\n"
+                           "reg x : 0..1 = 0\n"
+                           "assert final x == 0\n"
+                           "assert final x == 1\n",
+                           3, "'assert' needs a 'run' line"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -2879,6 +2935,15 @@ int main(void) {
     RUN_TEST(test_check_handler_digit);
     RUN_TEST(test_check_duplicate_handler);
     RUN_TEST(test_check_bad_handler_letter_is_reported_before_its_body);
+    RUN_TEST(test_check_accepts_run_without_assert);
+    RUN_TEST(test_check_accepts_assert_above_its_run);
+    RUN_TEST(test_check_accepts_empty_run_string);
+    RUN_TEST(test_check_accepts_run_letter_without_a_handler);
+    RUN_TEST(test_check_run_string_with_bad_character);
+    RUN_TEST(test_check_run_bad_string_on_a_later_line);
+    RUN_TEST(test_check_run_bad_string_inside_nested_repeat);
+    RUN_TEST(test_check_run_bad_string_after_a_repeat);
+    RUN_TEST(test_check_assert_without_run);
 
     
 

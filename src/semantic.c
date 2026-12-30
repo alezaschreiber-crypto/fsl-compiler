@@ -50,9 +50,14 @@ static bool check_initial_values(const Decl *decls, SemanticError *error) {
 
 #define ALPHABET_SIZE 26  /* the simulator accepts inputs 'a' to 'z' */
 
-/* True if `text` is exactly one letter from 'a' to 'z'. */
+/* True if `c` is a letter from 'a' to 'z'. */
+static bool is_lowercase(char c) {
+    return c >= 'a' && c <= 'z';
+}
+
+/* True if `text` is exactly one lowercase letter. */
 static bool is_lowercase_letter(const char *text) {
-    return text[0] >= 'a' && text[0] <= 'z' && text[1] == '\0';
+    return is_lowercase(text[0]) && text[1] == '\0';
 }
 
 /* Every handler must be for a lowercase letter, and no letter may have two
@@ -79,6 +84,45 @@ static bool check_handlers(const Handler *handlers, SemanticError *error) {
             return false;
         }
         handler_lines[index] = h->line; //store this letter's line in the array
+    }
+    return true;
+}
+
+/* ---- run and assert ---- */
+
+/* Every string in the run line, including the ones inside `repeat`, may
+ * only contain lowercase letters. */
+static bool check_run_items(const RunItem *item, SemanticError *error) {
+    for (; item != NULL; item = item->next) {
+        if (item->kind == RUN_REPEAT) {
+            if (!check_run_items(item->body, error)) {
+                return false;
+            }
+            continue;
+        }
+
+        /* RUN_STRING */
+        for (const char *c = item->text; *c != '\0'; c++) {
+            if (!is_lowercase(*c)) {
+                error->line = item->line;
+                snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                         "Run string \"%s\" may only contain lowercase "
+                         "letters.", item->text);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* `assert final` is about the end of the run, so it needs a run line. */
+static bool check_assert_has_run(const Program *program,
+                                 SemanticError *error) {
+    if (program->asserts != NULL && !program->has_run) {
+        error->line = program->asserts->line;
+        snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                 "'assert' needs a 'run' line in the program.");
+        return false;
     }
     return true;
 }
@@ -328,6 +372,8 @@ bool semantic_check(const Program *program, SemanticError *error) {
     bool ok = check_duplicate_registers(&table, error) &&
               check_initial_values(program->decls, error) &&
               check_handlers(program->handlers, error) &&
+              check_run_items(program->run, error) &&
+              check_assert_has_run(program, error) &&
               check_undeclared_registers(&table, program, error) &&
               check_types(&table, program, error);
 
