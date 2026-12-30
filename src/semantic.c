@@ -1,3 +1,4 @@
+#include "alphabet.h"
 #include "semantic.h"
 #include "symbol_table.h"
 
@@ -47,8 +48,6 @@ static bool check_initial_values(const Decl *decls, SemanticError *error) {
 }
 
 /* ---- handlers ---- */
-
-#define ALPHABET_SIZE 26  /* the simulator accepts inputs 'a' to 'z' */
 
 /* True if `c` is a letter from 'a' to 'z'. */
 static bool is_lowercase(char c) {

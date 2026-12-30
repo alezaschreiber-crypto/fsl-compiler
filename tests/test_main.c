@@ -3,9 +3,11 @@
 #include <string.h>
 #include "scanner.h"
 #include "file_util.h"
+#include "alphabet.h"
 #include "ast.h"
 #include "ast_print.h"
 #include "evaluate.h"
+#include "execute.h"
 #include "parser.h"
 #include "semantic.h"
 #include "state.h"
@@ -2850,6 +2852,163 @@ static void test_wrap_to_range_that_does_not_start_at_zero(void) {
     CHECK(wrap_to_range(8, 7, 7) == 7);   /* only one value fits */
 }
 
+/* ---- running handlers ---- */
+
+/* Starts `source` in its initial state, reads every letter of `input`, and
+ * returns true if the registers end up holding `expected`, which has one
+ * value per register. Also checks that no step changes the state before it. */
+static bool ends_with(const char *source, const char *input,
+                      const int *expected) {
+    Parser parser;
+    Program program;
+    SymbolTable table;
+    State state;
+    State before;
+    SemanticError error;
+
+    bool ok = parse_source(source, &parser, &program);
+    ok = ok && semantic_check(&program, &error);
+    ok = symbol_table_build(&table, program.decls) && ok;
+    ok = state_init(&state, program.decls) && ok;
+
+    for (const char *c = input; ok && *c != '\0'; c++) {
+        State next;
+        ok = state_copy(&before, &state);
+        ok = find_next_state(&next, &state, *c, &program, &table) && ok;
+        ok = ok && state_equals(&before, &state);
+        state_free(&before);
+        state_free(&state);
+        state = next;  /* `state` now owns the values of `next` */
+    }
+    for (int i = 0; ok && i < state.count; i++) {
+        ok = state.values[i] == expected[i];
+    }
+
+    state_free(&state);
+    symbol_table_free(&table);
+    program_free(&program);
+    return ok;
+}
+
+#define TURNSTILE                                               \
+    "machine turnstile\n"                                       \
+    "reg credit : 0..1 = 0\n"                                   \
+    "reg locked : bool = true\n"                                \
+    "on c {\n"                                                  \
+    "  if credit == 1 { locked = false; credit = 0 }\n"         \
+    "  else { credit = credit + 1 }\n"                          \
+    "}\n"                                                       \
+    "on p { locked = true }\n"
+
+static void test_next_state_turnstile(void) {
+    /* Every transition of the turnstile, as {credit, locked}. */
+    CHECK(ends_with(TURNSTILE, "", (int[]){0, 1}));      /* state 0 */
+    CHECK(ends_with(TURNSTILE, "c", (int[]){1, 1}));     /* 0:c>1 */
+    CHECK(ends_with(TURNSTILE, "p", (int[]){0, 1}));     /* 0:p>0 */
+    CHECK(ends_with(TURNSTILE, "cc", (int[]){0, 0}));    /* 1:c>2 */
+    CHECK(ends_with(TURNSTILE, "cp", (int[]){1, 1}));    /* 1:p>1 */
+    CHECK(ends_with(TURNSTILE, "ccc", (int[]){1, 0}));   /* 2:c>3 */
+    CHECK(ends_with(TURNSTILE, "ccp", (int[]){0, 1}));   /* 2:p>0 */
+    CHECK(ends_with(TURNSTILE, "cccc", (int[]){0, 0}));  /* 3:c>2 */
+    CHECK(ends_with(TURNSTILE, "cccp", (int[]){1, 1}));  /* 3:p>1 */
+}
+
+static void test_next_state_letter_without_a_handler(void) {
+    CHECK(ends_with(TURNSTILE, "z", (int[]){0, 1}));
+    CHECK(ends_with(TURNSTILE, "czc", (int[]){0, 0}));
+}
+
+static void test_next_state_empty_handler(void) {
+    CHECK(ends_with("machine t\nreg x : 0..3 = 2\non a { }\n", "a",
+                    (int[]){2}));
+}
+
+static void test_next_state_assignment_wraps(void) {
+    const char *source = "machine t\n"
+                         "reg x : 2..5 = 5\n"
+                         "on u { x = x + 1 }\n"
+                         "on d { x = x - 1 }\n";
+    CHECK(ends_with(source, "u", (int[]){2}));
+    CHECK(ends_with(source, "ud", (int[]){5}));
+    CHECK(ends_with(source, "d", (int[]){4}));
+}
+
+static void test_next_state_runs_statements_in_order(void) {
+    /* y gets the new x, not the old one. */
+    CHECK(ends_with("machine t\n"
+                    "reg x : 0..9 = 1\n"
+                    "reg y : 0..9 = 0\n"
+                    "on a { x = x + 1; y = x }\n", "a", (int[]){2, 2}));
+}
+
+static void test_next_state_if_without_else(void) {
+    const char *source = "machine t\n"
+                         "reg x : 0..9 = 0\n"
+                         "reg y : 0..9 = 0\n"
+                         "on a { if x == 1 { y = 5 }; x = x + 1 }\n";
+    CHECK(ends_with(source, "a", (int[]){1, 0}));   /* condition false */
+    CHECK(ends_with(source, "aa", (int[]){2, 5}));  /* condition true */
+}
+
+static void test_next_state_nested_if(void) {
+    const char *source = "machine t\n"
+                         "reg x : 0..2 = 0\n"
+                         "reg y : 0..9 = 0\n"
+                         "on a {\n"
+                         "  if x < 2 {\n"
+                         "    if x == 0 { y = 1 } else { y = 2 }\n"
+                         "  } else { y = 3 }\n"
+                         "  x = x + 1\n"
+                         "}\n";
+    CHECK(ends_with(source, "a", (int[]){1, 1}));
+    CHECK(ends_with(source, "aa", (int[]){2, 2}));
+    CHECK(ends_with(source, "aaa", (int[]){0, 3}));
+}
+
+/* ---- the alphabet ---- */
+
+/* True if the letters collected from `source` are exactly `expected`. */
+static bool has_alphabet(const char *source, const char *expected) {
+    Parser parser;
+    Program program;
+    SemanticError error;
+    char letters[ALPHABET_SIZE + 1];
+
+    bool ok = parse_source(source, &parser, &program) &&
+              semantic_check(&program, &error);
+    if (ok) {
+        alphabet_collect(letters, &program);
+        ok = strcmp(letters, expected) == 0;
+    }
+    program_free(&program);
+    return ok;
+}
+
+static void test_alphabet_from_handlers_is_sorted(void) {
+    CHECK(has_alphabet("machine t\non p { }\non c { }\n", "cp"));
+}
+
+static void test_alphabet_from_run_line(void) {
+    CHECK(has_alphabet("machine t\nrun \"hello\"\n", "ehlo"));
+}
+
+static void test_alphabet_combines_handlers_and_run(void) {
+    /* c is in both, p only has a handler, b is only in the run line. */
+    CHECK(has_alphabet("machine t\non p { }\non c { }\nrun \"cb\"\n", "bcp"));
+}
+
+static void test_alphabet_looks_inside_nested_repeats(void) {
+    CHECK(has_alphabet("machine t\n"
+                       "run \"d\" repeat 2 { \"c\" repeat 3 { \"b\" } } \"a\"\n",
+                       "abcd"));
+}
+
+static void test_alphabet_can_be_empty_or_full(void) {
+    CHECK(has_alphabet("machine t\n", ""));
+    CHECK(has_alphabet("machine t\nrun \"zyxwvutsrqponmlkjihgfedcba\"\n",
+                       "abcdefghijklmnopqrstuvwxyz"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -3142,6 +3301,20 @@ int main(void) {
     RUN_TEST(test_evaluate_logic);
     RUN_TEST(test_wrap_to_range);
     RUN_TEST(test_wrap_to_range_that_does_not_start_at_zero);
+
+    RUN_TEST(test_next_state_turnstile);
+    RUN_TEST(test_next_state_letter_without_a_handler);
+    RUN_TEST(test_next_state_empty_handler);
+    RUN_TEST(test_next_state_assignment_wraps);
+    RUN_TEST(test_next_state_runs_statements_in_order);
+    RUN_TEST(test_next_state_if_without_else);
+    RUN_TEST(test_next_state_nested_if);
+
+    RUN_TEST(test_alphabet_from_handlers_is_sorted);
+    RUN_TEST(test_alphabet_from_run_line);
+    RUN_TEST(test_alphabet_combines_handlers_and_run);
+    RUN_TEST(test_alphabet_looks_inside_nested_repeats);
+    RUN_TEST(test_alphabet_can_be_empty_or_full);
 
     
 
