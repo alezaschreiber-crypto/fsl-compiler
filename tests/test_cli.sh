@@ -59,7 +59,9 @@ run "c"'
 check_file "definition file" t.fsm '0:c>1
 1:c>1'
 check_file "inputs file" t.inputs 'c'
-rm -f "$dir/t.fsm" "$dir/t.inputs"
+check_file "map file" t.map '0 x=0
+1 x=1'
+rm -f "$dir/t.fsm" "$dir/t.inputs" "$dir/t.map"
 check "ast option" 0 "machine t" --ast "$dir/program.fsl"
 check "tokens option" 0 "MACHINE" --tokens "$dir/program.fsl"
 

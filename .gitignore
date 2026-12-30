@@ -5,3 +5,4 @@ test_runner
 DESIGN.md
 examples/*.fsm
 examples/*.inputs
+examples/*.map

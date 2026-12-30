@@ -3232,6 +3232,54 @@ static void test_write_nothing_without_letters_or_run(void) {
     CHECK(strcmp(inputs, "") == 0);
 }
 
+/* True if the .map file for `source` would be exactly `expected`. */
+static bool has_map(const char *source, const char *expected) {
+    Parser parser;
+    Program program;
+    Machine machine;
+    char actual[OUTPUT_BUFFER_SIZE] = "";
+
+    bool ok = build_machine(source, &machine);
+    ok = parse_source(source, &parser, &program) && ok;
+    FILE *file = tmpfile();
+    ok = ok && file != NULL;
+    if (ok) {
+        write_map(&machine, program.decls, file);
+        rewind(file);
+        actual[fread(actual, 1, OUTPUT_BUFFER_SIZE - 1, file)] = '\0';
+    }
+
+    if (file != NULL) {
+        fclose(file);
+    }
+    machine_free(&machine);
+    program_free(&program);
+    return ok && strcmp(actual, expected) == 0;
+}
+
+static void test_write_map_turnstile(void) {
+    /* The output the handout expects. */
+    CHECK(has_map(TURNSTILE, "0 credit=0 locked=true\n"
+                             "1 credit=1 locked=true\n"
+                             "2 credit=0 locked=false\n"
+                             "3 credit=1 locked=false\n"));
+}
+
+static void test_write_map_uses_declaration_order(void) {
+    CHECK(has_map("machine t\n"
+                  "reg z : bool = false\n"
+                  "reg a : 0..20 = 15\n"
+                  "reg m : 0..1 = 1\n", "0 z=false a=15 m=1\n"));
+}
+
+static void test_write_map_match_register_is_a_bool(void) {
+    CHECK(has_map("machine t\nmatch m /a/\n", "0 m=false\n"));
+}
+
+static void test_write_map_without_registers(void) {
+    CHECK(has_map("machine t\non a { }\n", "0\n"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -3554,6 +3602,10 @@ int main(void) {
     RUN_TEST(test_write_turnstile);
     RUN_TEST(test_write_inputs_joins_run_strings);
     RUN_TEST(test_write_nothing_without_letters_or_run);
+    RUN_TEST(test_write_map_turnstile);
+    RUN_TEST(test_write_map_uses_declaration_order);
+    RUN_TEST(test_write_map_match_register_is_a_bool);
+    RUN_TEST(test_write_map_without_registers);
 
     
 
