@@ -5,6 +5,7 @@
 #include "file_util.h"
 #include "ast.h"
 #include "ast_print.h"
+#include "evaluate.h"
 #include "parser.h"
 #include "semantic.h"
 #include "state.h"
@@ -2747,6 +2748,108 @@ static void test_state_without_registers(void) {
     state_free(&state);
 }
 
+/* ---- evaluating expressions ---- */
+
+/* Evaluates `expression` using the initial values of these registers. */
+static long long evaluate_source(const char *expression) {
+    Parser parser;
+    Program program;
+    SymbolTable table;
+    State state;
+    long long result = -999;  /* no test expects this value */
+
+    bool ready = parse_source("machine t\n"
+                              "reg x : 0..9 = 3\n"
+                              "reg yes : bool = true\n"
+                              "reg no : bool = false\n"
+                              "reg y : 0..9 = 5\n", &parser, &program);
+    ready = symbol_table_build(&table, program.decls) && ready;
+    ready = state_init(&state, program.decls) && ready;
+
+    Expr *expr = parse_expr_source(expression, &parser);
+    if (ready && expr != NULL) {
+        result = evaluate_expr(expr, &table, &state);
+    }
+
+    expr_free(expr);
+    state_free(&state);
+    symbol_table_free(&table);
+    program_free(&program);
+    return result;
+}
+
+static void test_evaluate_literals_and_registers(void) {
+    CHECK(evaluate_source("42") == 42);
+    CHECK(evaluate_source("true") == 1);
+    CHECK(evaluate_source("false") == 0);
+    CHECK(evaluate_source("x") == 3);    /* first register */
+    CHECK(evaluate_source("yes") == 1);
+    CHECK(evaluate_source("no") == 0);
+    CHECK(evaluate_source("y") == 5);    /* last register */
+}
+
+static void test_evaluate_arithmetic(void) {
+    CHECK(evaluate_source("x + 1") == 4);
+    CHECK(evaluate_source("x - y") == -2);
+    CHECK(evaluate_source("-x") == -3);
+    CHECK(evaluate_source("10 - 3 - 2") == 5);    /* (10 - 3) - 2 */
+    CHECK(evaluate_source("10 - (3 - 2)") == 9);
+    CHECK(evaluate_source("x + 100") == 103);     /* not wrapped here */
+}
+
+static void test_evaluate_comparisons(void) {
+    /* Each operator with a smaller, an equal and a larger left side. */
+    CHECK(evaluate_source("x == 2") == 0);
+    CHECK(evaluate_source("x == 3") == 1);
+    CHECK(evaluate_source("x != 2") == 1);
+    CHECK(evaluate_source("x != 3") == 0);
+    CHECK(evaluate_source("x < 4") == 1);
+    CHECK(evaluate_source("x < 3") == 0);
+    CHECK(evaluate_source("x < 2") == 0);
+    CHECK(evaluate_source("x <= 4") == 1);
+    CHECK(evaluate_source("x <= 3") == 1);
+    CHECK(evaluate_source("x <= 2") == 0);
+    CHECK(evaluate_source("x > 4") == 0);
+    CHECK(evaluate_source("x > 3") == 0);
+    CHECK(evaluate_source("x > 2") == 1);
+    CHECK(evaluate_source("x >= 4") == 0);
+    CHECK(evaluate_source("x >= 3") == 1);
+    CHECK(evaluate_source("x >= 2") == 1);
+}
+
+static void test_evaluate_logic(void) {
+    CHECK(evaluate_source("yes && yes") == 1);
+    CHECK(evaluate_source("yes && no") == 0);
+    CHECK(evaluate_source("no && yes") == 0);
+    CHECK(evaluate_source("no && no") == 0);
+    CHECK(evaluate_source("yes || yes") == 1);
+    CHECK(evaluate_source("yes || no") == 1);
+    CHECK(evaluate_source("no || yes") == 1);
+    CHECK(evaluate_source("no || no") == 0);
+    CHECK(evaluate_source("!yes") == 0);
+    CHECK(evaluate_source("!no") == 1);
+    CHECK(evaluate_source("yes == no") == 0);
+    CHECK(evaluate_source("x + 1 == 4 && !no") == 1);
+}
+
+static void test_wrap_to_range(void) {
+    CHECK(wrap_to_range(0, 0, 3) == 0);   /* already inside */
+    CHECK(wrap_to_range(3, 0, 3) == 3);
+    CHECK(wrap_to_range(4, 0, 3) == 0);   /* one above the top */
+    CHECK(wrap_to_range(-1, 0, 3) == 3);  /* one below the bottom */
+    CHECK(wrap_to_range(-4, 0, 3) == 0);  /* exactly one lap down */
+    CHECK(wrap_to_range(9, 0, 3) == 1);   /* more than one lap up */
+    CHECK(wrap_to_range(-9, 0, 3) == 3);  /* more than one lap down */
+}
+
+static void test_wrap_to_range_that_does_not_start_at_zero(void) {
+    CHECK(wrap_to_range(5, 2, 5) == 5);
+    CHECK(wrap_to_range(6, 2, 5) == 2);
+    CHECK(wrap_to_range(1, 2, 5) == 5);
+    CHECK(wrap_to_range(0, 2, 5) == 4);
+    CHECK(wrap_to_range(8, 7, 7) == 7);   /* only one value fits */
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -3032,6 +3135,13 @@ int main(void) {
     RUN_TEST(test_state_equals_compares_every_value);
     RUN_TEST(test_state_copy_is_independent);
     RUN_TEST(test_state_without_registers);
+
+    RUN_TEST(test_evaluate_literals_and_registers);
+    RUN_TEST(test_evaluate_arithmetic);
+    RUN_TEST(test_evaluate_comparisons);
+    RUN_TEST(test_evaluate_logic);
+    RUN_TEST(test_wrap_to_range);
+    RUN_TEST(test_wrap_to_range_that_does_not_start_at_zero);
 
     
 
