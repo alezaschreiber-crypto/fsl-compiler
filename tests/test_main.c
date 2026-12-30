@@ -7,6 +7,7 @@
 #include "ast_print.h"
 #include "parser.h"
 #include "semantic.h"
+#include "state.h"
 #include "symbol_table.h"
 
 static int checks_run = 0;
@@ -2664,6 +2665,88 @@ static void test_check_assert_without_run(void) {
                            3, "'assert' needs a 'run' line"));
 }
 
+/* ---- states ---- */
+
+/* Parses `source` and creates its initial state. The caller must free
+ * `state`, even if this returns false. */
+static bool build_state(const char *source, State *state) {
+    Parser parser;
+    Program program;
+    bool parsed = parse_source(source, &parser, &program);
+    bool built = state_init(state, program.decls);
+    program_free(&program);
+    return parsed && built;
+}
+
+static void test_state_init_uses_initial_values_in_order(void) {
+    State state;
+    CHECK(build_state("machine t\n"
+                      "reg a : 0..5 = 3\n"
+                      "reg b : bool = true\n"
+                      "reg c : bool = false\n", &state));
+    CHECK(state.count == 3);
+    if (state.count == 3) {
+        CHECK(state.values[0] == 3);
+        CHECK(state.values[1] == 1);
+        CHECK(state.values[2] == 0);
+    }
+    state_free(&state);
+}
+
+static void test_state_init_keeps_a_slot_for_match_registers(void) {
+    State state;
+    CHECK(build_state("machine t\nmatch m /ab/\nreg x : 0..5 = 4\n", &state));
+    CHECK(state.count == 2);
+    if (state.count == 2) {
+        CHECK(state.values[0] == 0);
+        CHECK(state.values[1] == 4);
+    }
+    state_free(&state);
+}
+
+static void test_state_equals_compares_every_value(void) {
+    const char *source = "machine t\nreg a : 0..5 = 1\nreg b : 0..5 = 2\n";
+    State first;
+    State second;
+    CHECK(build_state(source, &first));
+    CHECK(build_state(source, &second));
+    CHECK(state_equals(&first, &second));
+    if (second.count == 2) {
+        second.values[1] = 3;  /* only the last value differs */
+        CHECK(!state_equals(&first, &second));
+        second.values[1] = 2;
+        second.values[0] = 0;  /* only the first value differs */
+        CHECK(!state_equals(&first, &second));
+    }
+    state_free(&first);
+    state_free(&second);
+}
+
+static void test_state_copy_is_independent(void) {
+    State original;
+    State copy;
+    CHECK(build_state("machine t\nreg a : 0..5 = 1\n", &original));
+    CHECK(state_copy(&copy, &original));
+    CHECK(state_equals(&original, &copy));
+    if (copy.count == 1) {
+        copy.values[0] = 5;
+        CHECK(original.values[0] == 1);  /* the original did not change */
+    }
+    state_free(&copy);
+    state_free(&original);
+}
+
+static void test_state_without_registers(void) {
+    State state;
+    State copy;
+    CHECK(build_state("machine t\non a { }\n", &state));
+    CHECK(state.count == 0);
+    CHECK(state_copy(&copy, &state));
+    CHECK(state_equals(&state, &copy));
+    state_free(&copy);
+    state_free(&state);
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -2944,6 +3027,11 @@ int main(void) {
     RUN_TEST(test_check_run_bad_string_inside_nested_repeat);
     RUN_TEST(test_check_run_bad_string_after_a_repeat);
     RUN_TEST(test_check_assert_without_run);
+    RUN_TEST(test_state_init_uses_initial_values_in_order);
+    RUN_TEST(test_state_init_keeps_a_slot_for_match_registers);
+    RUN_TEST(test_state_equals_compares_every_value);
+    RUN_TEST(test_state_copy_is_independent);
+    RUN_TEST(test_state_without_registers);
 
     
 
