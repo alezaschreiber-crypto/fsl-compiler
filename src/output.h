@@ -23,7 +23,8 @@ void write_inputs(const RunItem *run, FILE *out);
 /*
  * Creates NAME.fsm, NAME.inputs and NAME.map, where NAME is the name of the
  * machine, in the same directory as the source file. Replaces files that already
- * exist. Returns false if a file could not be written.
+ * exist. If any file cannot be written, removes the ones it created and
+ * returns false, so there are either three complete files or none.
  */
 bool write_output_files(const char *source_path, const Program *program,
                         const Machine *machine);

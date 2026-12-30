@@ -45,6 +45,16 @@ check_file() {
     fi
 }
 
+# check_no_output WHEN
+# Checks that the source file is the only file in the directory.
+check_no_output() {
+    checks=$((checks + 1))
+    if [ "$(ls "$dir")" != "program.fsl" ]; then
+        failed=$((failed + 1))
+        echo "  FAIL output files were left behind $1"
+    fi
+}
+
 echo "running command line tests"
 
 # usage and file errors
@@ -91,18 +101,25 @@ check_source "too many transitions" 65 "needs more than 100 transitions" \
     'reg x : 0..100 = 0
 on a { x = x + 1 }'
 
-# a file that cannot be written, because a directory has its name
-mkdir "$dir/t.fsm"
-check_source "cannot write output" 73 "Cannot write the output files" \
-    'on c { }'
-rmdir "$dir/t.fsm"
+check_no_output "after errors in the FSL program"
 
-# an error must not leave any output files behind
-checks=$((checks + 1))
-if [ "$(ls "$dir")" != "program.fsl" ]; then
-    failed=$((failed + 1))
-    echo "  FAIL files were written even though the program has an error"
-fi
+# the last file cannot be created, because a directory has its name
+mkdir "$dir/t.map"
+check_source "cannot create output" 73 "Cannot write the output files" \
+    'on c { }'
+rmdir "$dir/t.map"
+check_no_output "after a file could not be created"
+
+# every write fails, because files may not grow larger than 0 bytes
+real_fslc=$fslc
+limited_fslc() {
+    (trap '' XFSZ; ulimit -f 0; "$real_fslc" "$@")
+}
+fslc=limited_fslc
+check "cannot write output" 73 "Cannot write the output files" \
+    "$dir/program.fsl"
+fslc=$real_fslc
+check_no_output "after a write failed"
 
 echo "$checks command line checks, $failed failed"
 [ "$failed" -eq 0 ]
