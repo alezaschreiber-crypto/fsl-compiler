@@ -6,11 +6,39 @@
 #include "ast.h"
 #include "ast_print.h"
 #include "file_util.h"
+#include "machine.h"
 #include "parser.h"
 #include "scanner.h"
 #include "semantic.h"
 
-#define EXIT_BAD_SOURCE 65  /* the FSL program has errors */
+#define EXIT_BAD_SOURCE 65     /* the FSL program has errors */
+#define EXIT_OUT_OF_MEMORY 71
+
+/* Builds the state machine for a program that has no errors in its source.
+ * Returns the exit code for main. */
+static int generate(const char *path, const Program *program) {
+    Machine machine;
+    int result = 0;
+
+    switch (machine_build(&machine, program)) {
+        case MACHINE_OK:
+            /* Writing the output files will go here (step 37). */
+            printf("%s: no errors found\n", path);
+            break;
+        case MACHINE_TOO_LARGE:
+            fprintf(stderr, "%s: The machine needs more than %d "
+                            "transitions.\n", path, MAX_TRANSITIONS);
+            result = EXIT_BAD_SOURCE;
+            break;
+        case MACHINE_OUT_OF_MEMORY:
+            fprintf(stderr, "%s: Out of memory.\n", path);
+            result = EXIT_OUT_OF_MEMORY;
+            break;
+    }
+
+    machine_free(&machine);
+    return result;
+}
 
 /* Parses and checks `source`, which was read from `path`. With `print_ast`,
  * prints the parsed program back as FSL instead of checking it. Returns the
@@ -33,8 +61,7 @@ static int compile(const char *path, const char *source, bool print_ast) {
         semantic_print_error(&error, stderr);
         result = EXIT_BAD_SOURCE;
     } else {
-        /* Writing the output files will go here (Phase 4). */
-        printf("%s: no errors found\n", path);
+        result = generate(path, &program);
     }
 
     program_free(&program);  /* needed even after a failed parse */

@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <stdlib.h>
 
 #include "alphabet.h"
@@ -49,12 +50,17 @@ static bool add_transition(Machine *machine, int from, char letter, int to) {
 
 /* Finds where `letter` leads from state number `from`, and adds that
  * transition. If it leads to a new state, adds the state too. */
-static bool follow_letter(Machine *machine, int from, char letter,
-                          const Program *program, const SymbolTable *table) {
+static MachineResult follow_letter(Machine *machine, int from, char letter,
+                                   const Program *program,
+                                   const SymbolTable *table) {
+    if (machine->transition_count == MAX_TRANSITIONS) {
+        return MACHINE_TOO_LARGE;  /* no room for this transition */
+    }
+
     State next;
     if (!find_next_state(&next, &machine->states[from], letter, program,
                          table)) {
-        return false;
+        return MACHINE_OUT_OF_MEMORY;
     }
 
     int to = find_state(machine, &next);
@@ -64,22 +70,25 @@ static bool follow_letter(Machine *machine, int from, char letter,
         to = machine->state_count;  /* the next unused number */
         if (!add_state(machine, next)) {
             state_free(&next);
-            return false;
+            return MACHINE_OUT_OF_MEMORY;
         }
     }
-    return add_transition(machine, from, letter, to);
+    if (!add_transition(machine, from, letter, to)) {
+        return MACHINE_OUT_OF_MEMORY;
+    }
+    return MACHINE_OK;
 }
 
 /* Fills an empty machine, starting from the initial values. */
-static bool find_all_states(Machine *machine, const Program *program,
-                            const SymbolTable *table) {
+static MachineResult find_all_states(Machine *machine, const Program *program,
+                                     const SymbolTable *table) {
     State initial;
     if (!state_init(&initial, program->decls)) {
-        return false;
+        return MACHINE_OUT_OF_MEMORY;
     }
     if (!add_state(machine, initial)) {
         state_free(&initial);
-        return false;
+        return MACHINE_OUT_OF_MEMORY;
     }
 
     char letters[ALPHABET_SIZE + 1];
@@ -89,27 +98,29 @@ static bool find_all_states(Machine *machine, const Program *program,
      * that are added along the way. It ends when no new ones are found. */
     for (int from = 0; from < machine->state_count; from++) {
         for (const char *letter = letters; *letter != '\0'; letter++) {
-            if (!follow_letter(machine, from, *letter, program, table)) {
-                return false;
+            MachineResult result = follow_letter(machine, from, *letter,
+                                                 program, table);
+            if (result != MACHINE_OK) {
+                return result;
             }
         }
     }
-    return true;
+    return MACHINE_OK;
 }
 
-bool machine_build(Machine *machine, const Program *program) {
+MachineResult machine_build(Machine *machine, const Program *program) {
     *machine = (Machine){0};
 
     SymbolTable table;
     if (!symbol_table_build(&table, program->decls)) {
-        return false;
+        return MACHINE_OUT_OF_MEMORY;
     }
-    bool ok = find_all_states(machine, program, &table);
-    if (!ok) {
+    MachineResult result = find_all_states(machine, program, &table);
+    if (result != MACHINE_OK) {
         machine_free(machine);
     }
     symbol_table_free(&table);
-    return ok;
+    return result;
 }
 
 void machine_free(Machine *machine) {

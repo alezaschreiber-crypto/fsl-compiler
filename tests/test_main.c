@@ -3022,7 +3022,7 @@ static bool build_machine(const char *source, Machine *machine) {
 
     bool ok = parse_source(source, &parser, &program) &&
               semantic_check(&program, &error) &&
-              machine_build(machine, &program);
+              machine_build(machine, &program) == MACHINE_OK;
     program_free(&program);
     return ok;
 }
@@ -3113,6 +3113,59 @@ static void test_machine_without_registers_or_letters(void) {
     CHECK(machine.state_count == 1);  /* the initial state always exists */
     CHECK(machine.transition_count == 0);
     machine_free(&machine);
+}
+
+static void test_machine_with_exactly_100_transitions(void) {
+    Machine machine;
+    /* 100 states with 1 letter */
+    CHECK(build_machine("machine t\nreg x : 0..99 = 0\non a { x = x + 1 }\n",
+                        &machine));
+    CHECK(machine.state_count == 100);
+    CHECK(machine.transition_count == 100);
+    machine_free(&machine);
+
+    /* 50 states with 2 letters */
+    CHECK(build_machine("machine t\nreg x : 0..49 = 0\n"
+                        "on a { x = x + 1 }\non b { }\n", &machine));
+    CHECK(machine.state_count == 50);
+    CHECK(machine.transition_count == 100);
+    machine_free(&machine);
+}
+
+/* True if building the machine for `source` stops at the transition limit
+ * and leaves the machine empty. */
+static bool is_too_large(const char *source) {
+    Parser parser;
+    Program program;
+    SemanticError error;
+    Machine machine;
+
+    bool ok = parse_source(source, &parser, &program) &&
+              semantic_check(&program, &error);
+    if (ok) {
+        ok = machine_build(&machine, &program) == MACHINE_TOO_LARGE &&
+             machine.state_count == 0 && machine.transition_count == 0;
+        machine_free(&machine);
+    }
+    program_free(&program);
+    return ok;
+}
+
+static void test_machine_over_the_transition_limit(void) {
+    /* 101 states with 1 letter, then 51 states with 2 letters */
+    CHECK(is_too_large("machine t\nreg x : 0..100 = 0\non a { x = x + 1 }\n"));
+    CHECK(is_too_large("machine t\nreg x : 0..50 = 0\n"
+                       "on a { x = x + 1 }\non b { }\n"));
+    /* A huge machine must stop early instead of searching for all of it. */
+    CHECK(is_too_large("machine t\nreg x : 0..1000000 = 0\n"
+                       "reg y : 0..1000000 = 0\n"
+                       "on a { x = x + 1 }\non b { y = y + 1 }\n"));
+}
+
+static void test_machine_large_range_with_few_states(void) {
+    /* Only states that are reached count, not the size of the range. */
+    CHECK(has_transitions("machine t\nreg x : 0..1000000 = 5\n"
+                          "on a { x = 7 }\n", "0:a>1 1:a>1 "));
 }
 
 int main(void) {
@@ -3430,6 +3483,9 @@ int main(void) {
     RUN_TEST(test_machine_leaves_out_unreachable_states);
     RUN_TEST(test_machine_letter_without_a_handler);
     RUN_TEST(test_machine_without_registers_or_letters);
+    RUN_TEST(test_machine_with_exactly_100_transitions);
+    RUN_TEST(test_machine_over_the_transition_limit);
+    RUN_TEST(test_machine_large_range_with_few_states);
 
     
 

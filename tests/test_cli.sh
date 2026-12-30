@@ -71,6 +71,9 @@ on c { }'
 check_source "bad run string" 65 "line 2: Run string" 'run "A"'
 check_source "assert without run" 65 "line 2: 'assert' needs a 'run'" \
     'assert final true'
+check_source "too many transitions" 65 "needs more than 100 transitions" \
+    'reg x : 0..100 = 0
+on a { x = x + 1 }'
 
 # an error must not leave any output files behind
 checks=$((checks + 1))
