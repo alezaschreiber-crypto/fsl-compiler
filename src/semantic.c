@@ -63,7 +63,7 @@ static bool check_patterns(const Decl *decls, SemanticError *error) {
                      "Bad pattern for '%s': %s", d->name, message);
             return false;
         }
-        pattern_free(pattern);  /* only checking; step 44 uses the tree */
+        pattern_free(pattern);  /* only checking; see nfa_build */
     }
     return true;
 }

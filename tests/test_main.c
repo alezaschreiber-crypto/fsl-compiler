@@ -10,6 +10,7 @@
 #include "evaluate.h"
 #include "execute.h"
 #include "machine.h"
+#include "nfa.h"
 #include "output.h"
 #include "parser.h"
 #include "pattern.h"
@@ -3624,6 +3625,122 @@ static void test_check_bad_pattern_has_name_and_line(void) {
     CHECK(passes_checks("machine t\nmatch code /(a|b)+c?.*/\n"));
 }
 
+/* ---- running patterns ---- */
+
+/* True if the whole `input` matches `pattern`. Only for short patterns. */
+static bool matches(const char *pattern, const char *input) {
+    Nfa nfa;
+    bool active[100];
+    bool next[100];
+    if (!nfa_build(&nfa, pattern) || nfa.count > 100) {
+        printf("  FAIL could not build the NFA for /%s/\n", pattern);
+        checks_failed++;
+        nfa_free(&nfa);
+        return false;
+    }
+
+    nfa_start(&nfa, active);
+    for (const char *c = input; *c != '\0'; c++) {
+        nfa_step(&nfa, active, *c, next);
+        memcpy(active, next, sizeof(active));
+    }
+    bool result = nfa_matches(active);
+    nfa_free(&nfa);
+    return result;
+}
+
+static void test_nfa_letters_and_any(void) {
+    CHECK(matches("a", "a"));
+    CHECK(!matches("a", "b"));
+    CHECK(!matches("a", ""));
+    CHECK(!matches("a", "aa"));   /* the whole input must match */
+    CHECK(matches(".", "z"));
+    CHECK(!matches(".", ""));
+}
+
+static void test_nfa_sequence(void) {
+    CHECK(matches("abc", "abc"));
+    CHECK(!matches("abc", "ab"));
+    CHECK(!matches("abc", "acb"));
+    CHECK(!matches("abc", "abcc"));
+}
+
+static void test_nfa_choice(void) {
+    CHECK(matches("ab|cd", "ab"));
+    CHECK(matches("ab|cd", "cd"));
+    CHECK(!matches("ab|cd", "ad"));
+    CHECK(!matches("ab|cd", "abcd"));
+}
+
+static void test_nfa_repeats(void) {
+    CHECK(matches("a*", ""));
+    CHECK(matches("a*", "aaa"));
+    CHECK(!matches("a*", "aab"));
+    CHECK(!matches("a+", ""));
+    CHECK(matches("a+", "a"));
+    CHECK(matches("a+", "aaa"));
+    CHECK(matches("a?", ""));
+    CHECK(matches("a?", "a"));
+    CHECK(!matches("a?", "aa"));
+}
+
+static void test_nfa_groups(void) {
+    CHECK(matches("(ab)+", "abab"));
+    CHECK(!matches("(ab)+", "aba"));
+    CHECK(matches("a(b|c)*d", "abcbd"));
+    CHECK(matches("a(b|c)*d", "ad"));
+}
+
+static void test_nfa_handout_example(void) {
+    /* True whenever the last three letters are a, b, c. */
+    CHECK(!matches(".*abc", ""));
+    CHECK(!matches(".*abc", "ab"));
+    CHECK(matches(".*abc", "abc"));
+    CHECK(!matches(".*abc", "abca"));
+    CHECK(matches(".*abc", "ababc"));
+    CHECK(matches(".*abc", "abcabc"));
+}
+
+static void test_nfa_nested_repeats_finish(void) {
+    CHECK(matches("(a*)*", ""));
+    CHECK(matches("(a*)*", "aa"));
+    CHECK(matches("((a?)+)*b", "aab"));
+    CHECK(!matches("((a?)+)*b", "aa"));
+}
+
+static void test_nfa_can_be_at_several_nodes(void) {
+    /* After "a", /.*ab/ waits for: any letter, a new a, or the b. */
+    Nfa nfa;
+    bool active[10];
+    bool next[10];
+    CHECK(nfa_build(&nfa, ".*ab"));
+    CHECK(nfa.count == 5);  /* match, b, a, split, any */
+    if (nfa.count == 5) {
+        int waiting = 0;
+        nfa_start(&nfa, active);
+        nfa_step(&nfa, active, 'a', next);
+        for (int i = 0; i < nfa.count; i++) {
+            waiting += next[i];
+        }
+        CHECK(waiting == 3);
+    }
+    nfa_free(&nfa);
+}
+
+static void test_nfa_longest_pattern(void) {
+    /* The longest allowed pattern must fit in the array of nodes. */
+    char pattern[MAX_PATTERN_LENGTH + 1];
+    for (int i = 0; i < MAX_PATTERN_LENGTH; i++) {
+        pattern[i] = i % 2 == 0 ? 'a' : '*';
+    }
+    pattern[MAX_PATTERN_LENGTH] = '\0';
+
+    Nfa nfa;
+    CHECK(nfa_build(&nfa, pattern));
+    CHECK(nfa.count == MAX_PATTERN_LENGTH + 1);
+    nfa_free(&nfa);
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -3980,6 +4097,16 @@ int main(void) {
     RUN_TEST(test_match_pattern_rejects_other_characters);
     RUN_TEST(test_match_pattern_length_limit);
     RUN_TEST(test_check_bad_pattern_has_name_and_line);
+
+    RUN_TEST(test_nfa_letters_and_any);
+    RUN_TEST(test_nfa_sequence);
+    RUN_TEST(test_nfa_choice);
+    RUN_TEST(test_nfa_repeats);
+    RUN_TEST(test_nfa_groups);
+    RUN_TEST(test_nfa_handout_example);
+    RUN_TEST(test_nfa_nested_repeats_finish);
+    RUN_TEST(test_nfa_can_be_at_several_nodes);
+    RUN_TEST(test_nfa_longest_pattern);
 
     
 
