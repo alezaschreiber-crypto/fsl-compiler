@@ -11,9 +11,13 @@
  * 0:c>1. */
 void write_fsm(const Machine *machine, FILE *out);
 
-/* Writes what each state number means: one state per line, with every
- * register in declaration order, such as 0 credit=0 locked=true. `decls`
- * must come from the program that `machine` was built from. */
+/* Writes one state's number and every register in declaration order, such
+ * as 0 credit=0 locked=true. `decls` must come from the program that
+ * `machine` was built from. */
+void write_state(const Machine *machine, int number, const Decl *decls,
+                 FILE *out);
+
+/* Writes what each state number means: one state per line. */
 void write_map(const Machine *machine, const Decl *decls, FILE *out);
 
 /* Writes the simulator's inputs file: each of `letters` on its own line. */

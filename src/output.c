@@ -25,14 +25,19 @@ static void write_register(const Decl *decl, int value, FILE *out) {
     }
 }
 
+void write_state(const Machine *machine, int number, const Decl *decls,
+                 FILE *out) {
+    fprintf(out, "%d", number);
+    int slot = 0;  /* values are in the same order as declarations */
+    for (const Decl *d = decls; d != NULL; d = d->next) {
+        write_register(d, machine->states[number].values[slot], out);
+        slot++;
+    }
+}
+
 void write_map(const Machine *machine, const Decl *decls, FILE *out) {
     for (int i = 0; i < machine->state_count; i++) {
-        fprintf(out, "%d", i);
-        int slot = 0;  /* values are in the same order as declarations */
-        for (const Decl *d = decls; d != NULL; d = d->next) {
-            write_register(d, machine->states[i].values[slot], out);
-            slot++;
-        }
+        write_state(machine, i, decls, out);
         fprintf(out, "\n");
     }
 }

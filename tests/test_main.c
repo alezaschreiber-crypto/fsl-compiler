@@ -4,6 +4,7 @@
 #include "scanner.h"
 #include "file_util.h"
 #include "alphabet.h"
+#include "assertion.h"
 #include "ast.h"
 #include "ast_print.h"
 #include "evaluate.h"
@@ -3350,6 +3351,89 @@ static void test_expand_huge_repeat_of_nothing(void) {
                      "    repeat 1000000 { \"\" } } }\n", ""));
 }
 
+/* ---- asserts ---- */
+
+/* Runs `source` and checks its asserts. Returns the line of the first one
+ * that is false, 0 if all are true, or -1 if anything else goes wrong. */
+static int failed_assert_line(const char *source) {
+    Parser parser;
+    Program program;
+    Machine machine;
+    const Assertion *failed = NULL;
+    int line = -1;
+
+    bool ok = build_machine(source, &machine);
+    ok = parse_source(source, &parser, &program) && ok;
+    char *letters = run_line_expand(program.run);
+    if (ok && letters != NULL) {
+        int final_state = find_final_state(&machine, letters);
+        switch (check_asserts(&program, &machine, final_state, &failed)) {
+            case ASSERTS_TRUE:          line = 0; break;
+            case ASSERTS_FALSE:         line = failed->line; break;
+            case ASSERTS_OUT_OF_MEMORY: break;
+        }
+    }
+    free(letters);
+    machine_free(&machine);
+    program_free(&program);
+    return line;
+}
+
+static void test_final_state_follows_the_letters(void) {
+    Machine machine;
+    CHECK(build_machine(TURNSTILE, &machine));
+    if (machine.state_count == 4) {
+        CHECK(find_final_state(&machine, "") == 0);
+        CHECK(find_final_state(&machine, "c") == 1);
+        CHECK(find_final_state(&machine, "cc") == 2);
+        CHECK(find_final_state(&machine, "ccc") == 3);
+        CHECK(find_final_state(&machine, "ccp") == 0);
+    }
+    machine_free(&machine);
+}
+
+static void test_assert_true_at_the_end(void) {
+    CHECK(failed_assert_line(TURNSTILE "run \"ccp\"\n"
+                             "assert final locked == true\n"
+                             "assert final credit == 0 && locked\n") == 0);
+}
+
+static void test_assert_reports_the_first_false_one(void) {
+    /* The turnstile is 8 lines, so the asserts are on lines 10 to 12. */
+    CHECK(failed_assert_line(TURNSTILE "run \"ccp\"\n"
+                             "assert final locked\n"
+                             "assert final credit == 1\n"
+                             "assert final !locked\n") == 11);
+}
+
+static void test_assert_looks_at_the_end_not_the_middle(void) {
+    /* x is 1 after the first a, but 2 at the end. */
+    const char *source = "machine t\nreg x : 0..3 = 0\non a { x = x + 1 }\n";
+    char program[200];
+    snprintf(program, sizeof(program), "%srun \"aa\"\nassert final x == 2\n",
+             source);
+    CHECK(failed_assert_line(program) == 0);
+    snprintf(program, sizeof(program), "%srun \"aa\"\nassert final x == 1\n",
+             source);
+    CHECK(failed_assert_line(program) == 5);
+}
+
+static void test_assert_with_repeat_and_empty_run(void) {
+    /* 10 steps through 0, 1, 2 and 3 end at 2. */
+    CHECK(failed_assert_line("machine t\nreg x : 0..3 = 0\n"
+                             "on a { x = x + 1 }\n"
+                             "run repeat 10 { \"a\" }\n"
+                             "assert final x == 2\n") == 0);
+    CHECK(failed_assert_line("machine t\nreg x : 0..3 = 3\nrun \"\"\n"
+                             "assert final x == 3\n") == 0);
+}
+
+static void test_assert_may_come_before_the_run_line(void) {
+    CHECK(failed_assert_line("machine t\nreg x : 0..3 = 0\n"
+                             "assert final x == 1\n"
+                             "run \"a\"\non a { x = 1 }\n") == 0);
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -3684,6 +3768,13 @@ int main(void) {
     RUN_TEST(test_check_run_line_length_limit);
     RUN_TEST(test_check_run_line_length_does_not_overflow);
     RUN_TEST(test_expand_huge_repeat_of_nothing);
+
+    RUN_TEST(test_final_state_follows_the_letters);
+    RUN_TEST(test_assert_true_at_the_end);
+    RUN_TEST(test_assert_reports_the_first_false_one);
+    RUN_TEST(test_assert_looks_at_the_end_not_the_middle);
+    RUN_TEST(test_assert_with_repeat_and_empty_run);
+    RUN_TEST(test_assert_may_come_before_the_run_line);
 
     
 

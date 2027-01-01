@@ -79,6 +79,11 @@ p
 c
 p
 p'
+check_source "assert is true" 0 "compiled machine 't'" \
+    'reg x : 0..3 = 0
+on a { x = x + 1 }
+run "aa"
+assert final x == 2'
 rm -f "$dir/t.fsm" "$dir/t.inputs" "$dir/t.map"
 check "ast option" 0 "machine t" --ast "$dir/program.fsl"
 check "tokens option" 0 "MACHINE" --tokens "$dir/program.fsl"
@@ -107,6 +112,12 @@ check_source "run line too long" 65 "line 2: The run line has more than" \
     'run repeat 1000 { repeat 1001 { "a" } }'
 check_source "assert without run" 65 "line 2: 'assert' needs a 'run'" \
     'assert final true'
+check_source "assert is false" 65 \
+    "line 5: This assert is false. The run ends in state 2 x=2" \
+    'reg x : 0..3 = 0
+on a { x = x + 1 }
+run "aa"
+assert final x == 1'
 check_source "too many transitions" 65 "needs more than 100 transitions" \
     'reg x : 0..100 = 0
 on a { x = x + 1 }'

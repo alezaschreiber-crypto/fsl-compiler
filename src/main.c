@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "assertion.h"
 #include "ast.h"
 #include "ast_print.h"
 #include "file_util.h"
@@ -17,46 +18,61 @@
 #define EXIT_OUT_OF_MEMORY 71
 #define EXIT_CANT_WRITE 73    /* an output file could not be written */
 
-/* Reports the first feature that Phase 5 still has to add, so that such a
+/* Reports the first `match`, which Phase 5 still has to add, so that such a
  * program is rejected instead of getting wrong output files. Returns true if
- * there is one. TODO: remove each check when its feature works. */
+ * there is one. TODO: remove this when `match` works. */
 static bool uses_unfinished_feature(const char *path, const Program *program) {
-    const char *feature = NULL;
-    int line = 0;
-
     for (const Decl *d = program->decls; d != NULL; d = d->next) {
-        if (d->kind == DECL_MATCH && feature == NULL) {
-            feature = "match";
-            line = d->line;
+        if (d->kind == DECL_MATCH) {
+            fprintf(stderr, "%s: line %d: 'match' is not supported yet.\n",
+                    path, d->line);
+            return true;
         }
     }
-    if (program->asserts != NULL && feature == NULL) {
-        feature = "assert";
-        line = program->asserts->line;
-    }
-
-    if (feature != NULL) {
-        fprintf(stderr, "%s: line %d: '%s' is not supported yet.\n",
-                path, line, feature);
-    }
-    return feature != NULL;
+    return false;
 }
 
-/* Writes the output files next to `path`. Returns the exit code for main. */
-static int write_results(const char *path, const Program *program,
-                         const Machine *machine) {
+/* Runs `letters` through the machine and checks every assert in the state
+ * where it ends. Returns the exit code for main. */
+static int run_asserts(const char *path, const Program *program,
+                       const Machine *machine, const char *letters) {
+    int final_state = find_final_state(machine, letters);
+    const Assertion *failed = NULL;
+
+    switch (check_asserts(program, machine, final_state, &failed)) {
+        case ASSERTS_TRUE:
+            return 0;
+        case ASSERTS_FALSE:
+            fprintf(stderr, "%s: line %d: This assert is false. "
+                            "The run ends in state ", path, failed->line);
+            write_state(machine, final_state, program->decls, stderr);
+            fprintf(stderr, "\n");
+            return EXIT_BAD_SOURCE;
+        default:  /* ASSERTS_OUT_OF_MEMORY */
+            fprintf(stderr, "%s: Out of memory.\n", path);
+            return EXIT_OUT_OF_MEMORY;
+    }
+}
+
+/* Checks the asserts, and writes the output files next to `path` if they are
+ * all true. Returns the exit code for main. */
+static int finish(const char *path, const Program *program,
+                  const Machine *machine) {
     char *letters = run_line_expand(program->run);
     if (letters == NULL) {
         fprintf(stderr, "%s: Out of memory.\n", path);
         return EXIT_OUT_OF_MEMORY;
     }
 
-    int result = 0;
-    if (write_output_files(path, program, machine, letters)) {
-        printf("%s: compiled machine '%s'\n", path, program->machine_name);
-    } else {
-        fprintf(stderr, "%s: Cannot write the output files.\n", path);
-        result = EXIT_CANT_WRITE;
+    int result = run_asserts(path, program, machine, letters);
+    if (result == 0) {
+        if (write_output_files(path, program, machine, letters)) {
+            printf("%s: compiled machine '%s'\n", path,
+                   program->machine_name);
+        } else {
+            fprintf(stderr, "%s: Cannot write the output files.\n", path);
+            result = EXIT_CANT_WRITE;
+        }
     }
     free(letters);
     return result;
@@ -70,7 +86,7 @@ static int generate(const char *path, const Program *program) {
 
     switch (machine_build(&machine, program)) {
         case MACHINE_OK:
-            result = write_results(path, program, &machine);
+            result = finish(path, program, &machine);
             break;
         case MACHINE_TOO_LARGE:
             fprintf(stderr, "%s: The machine needs more than %d "
