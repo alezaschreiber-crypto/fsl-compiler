@@ -3284,6 +3284,56 @@ static void test_write_map_without_registers(void) {
     CHECK(has_map("machine t\non a { }\n", "0\n"));
 }
 
+/* True if the .dot file for `source` would be exactly `expected`. */
+static bool has_dot(const char *source, const char *expected) {
+    Parser parser;
+    Program program;
+    Machine machine;
+    char actual[OUTPUT_BUFFER_SIZE] = "";
+
+    bool ok = build_machine(source, &machine);
+    ok = parse_source(source, &parser, &program) && ok;
+    FILE *file = tmpfile();
+    ok = ok && file != NULL;
+    if (ok) {
+        write_dot(&machine, &program, file);
+        rewind(file);
+        actual[fread(actual, 1, OUTPUT_BUFFER_SIZE - 1, file)] = '\0';
+    }
+
+    if (file != NULL) {
+        fclose(file);
+    }
+    machine_free(&machine);
+    program_free(&program);
+    return ok && strcmp(actual, expected) == 0;
+}
+
+static void test_write_dot_turnstile(void) {
+    /* \\n is a backslash and an n, which Graphviz draws as a new line. */
+    CHECK(has_dot(TURNSTILE,
+                  "digraph \"turnstile\" {\n"
+                  "  0 [label=\"0\\ncredit=0\\nlocked=true\"];\n"
+                  "  1 [label=\"1\\ncredit=1\\nlocked=true\"];\n"
+                  "  2 [label=\"2\\ncredit=0\\nlocked=false\"];\n"
+                  "  3 [label=\"3\\ncredit=1\\nlocked=false\"];\n"
+                  "  0 -> 1 [label=\"c\"];\n"
+                  "  0 -> 0 [label=\"p\"];\n"
+                  "  1 -> 2 [label=\"c\"];\n"
+                  "  1 -> 1 [label=\"p\"];\n"
+                  "  2 -> 3 [label=\"c\"];\n"
+                  "  2 -> 0 [label=\"p\"];\n"
+                  "  3 -> 2 [label=\"c\"];\n"
+                  "  3 -> 1 [label=\"p\"];\n"
+                  "}\n"));
+}
+
+static void test_write_dot_without_registers_or_letters(void) {
+    CHECK(has_dot("machine t\n", "digraph \"t\" {\n"
+                                 "  0 [label=\"0\"];\n"
+                                 "}\n"));
+}
+
 /* ---- expanding the run line ---- */
 
 /* True if the run line of `source` expands to exactly `expected`. */
@@ -3760,6 +3810,8 @@ int main(void) {
     RUN_TEST(test_write_map_uses_declaration_order);
     RUN_TEST(test_write_map_match_register_is_a_bool);
     RUN_TEST(test_write_map_without_registers);
+    RUN_TEST(test_write_dot_turnstile);
+    RUN_TEST(test_write_dot_without_registers_or_letters);
 
     RUN_TEST(test_expand_handout_example);
     RUN_TEST(test_expand_without_repeat);

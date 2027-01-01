@@ -45,7 +45,7 @@ static int run_asserts(const char *path, const Program *program,
         case ASSERTS_FALSE:
             fprintf(stderr, "%s: line %d: This assert is false. "
                             "The run ends in state ", path, failed->line);
-            write_state(machine, final_state, program->decls, stderr);
+            write_state(machine, final_state, program->decls, " ", stderr);
             fprintf(stderr, "\n");
             return EXIT_BAD_SOURCE;
         default:  /* ASSERTS_OUT_OF_MEMORY */

@@ -6,3 +6,5 @@ DESIGN.md
 examples/*.fsm
 examples/*.inputs
 examples/*.map
+examples/*.dot
+examples/*.png

@@ -71,6 +71,12 @@ check_file "definition file" t.fsm '0:c>1
 check_file "inputs file" t.inputs 'c'
 check_file "map file" t.map '0 x=0
 1 x=1'
+check_file "dot file" t.dot 'digraph "t" {
+  0 [label="0\nx=0"];
+  1 [label="1\nx=1"];
+  0 -> 1 [label="c"];
+  1 -> 1 [label="c"];
+}'
 check_source "repeat in the run line" 0 "compiled machine 't'" \
     'run "c" repeat 2 { "cp" } "p"'
 check_file "repeated inputs" t.inputs 'c
@@ -84,7 +90,7 @@ check_source "assert is true" 0 "compiled machine 't'" \
 on a { x = x + 1 }
 run "aa"
 assert final x == 2'
-rm -f "$dir/t.fsm" "$dir/t.inputs" "$dir/t.map"
+rm -f "$dir/t.fsm" "$dir/t.inputs" "$dir/t.map" "$dir/t.dot"
 check "ast option" 0 "machine t" --ast "$dir/program.fsl"
 check "tokens option" 0 "MACHINE" --tokens "$dir/program.fsl"
 
@@ -125,10 +131,10 @@ on a { x = x + 1 }'
 check_no_output "after errors in the FSL program"
 
 # the last file cannot be created, because a directory has its name
-mkdir "$dir/t.map"
+mkdir "$dir/t.dot"
 check_source "cannot create output" 73 "Cannot write the output files" \
     'on c { }'
-rmdir "$dir/t.map"
+rmdir "$dir/t.dot"
 check_no_output "after a file could not be created"
 
 # every write fails, because files may not grow larger than 0 bytes

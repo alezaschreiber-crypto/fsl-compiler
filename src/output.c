@@ -16,20 +16,21 @@ void write_inputs(const char *letters, FILE *out) {
     }
 }
 
-/* Writes one register and its value, such as " locked=true". */
+/* Writes one register and its value, such as locked=true. */
 static void write_register(const Decl *decl, int value, FILE *out) {
     if (decl->is_bool || decl->kind == DECL_MATCH) {
-        fprintf(out, " %s=%s", decl->name, value ? "true" : "false");
+        fprintf(out, "%s=%s", decl->name, value ? "true" : "false");
     } else {
-        fprintf(out, " %s=%d", decl->name, value);
+        fprintf(out, "%s=%d", decl->name, value);
     }
 }
 
 void write_state(const Machine *machine, int number, const Decl *decls,
-                 FILE *out) {
+                 const char *separator, FILE *out) {
     fprintf(out, "%d", number);
     int slot = 0;  /* values are in the same order as declarations */
     for (const Decl *d = decls; d != NULL; d = d->next) {
+        fprintf(out, "%s", separator);
         write_register(d, machine->states[number].values[slot], out);
         slot++;
     }
@@ -37,18 +38,36 @@ void write_state(const Machine *machine, int number, const Decl *decls,
 
 void write_map(const Machine *machine, const Decl *decls, FILE *out) {
     for (int i = 0; i < machine->state_count; i++) {
-        write_state(machine, i, decls, out);
+        write_state(machine, i, decls, " ", out);
         fprintf(out, "\n");
     }
+}
+
+void write_dot(const Machine *machine, const Program *program, FILE *out) {
+    fprintf(out, "digraph \"%s\" {\n", program->machine_name);
+    for (int i = 0; i < machine->state_count; i++) { //one line per state
+        fprintf(out, "  %d [label=\"", i);
+        /* "\\n" writes \n, which Graphviz draws as a new line. */
+        write_state(machine, i, program->decls, "\\n", out);
+        fprintf(out, "\"];\n");
+    }
+    for (int i = 0; i < machine->transition_count; i++) { //one line per transition
+        const Transition *t = &machine->transitions[i];
+        fprintf(out, "  %d -> %d [label=\"%c\"];\n", t->from, t->to,
+                t->letter);
+    }
+    fprintf(out, "}\n");
 }
 
 /* ---- creating the files ---- */
 
 /* The files that the compiler creates, as indexes into an array. */
-enum { FSM_FILE, INPUTS_FILE, MAP_FILE, FILE_COUNT };
+enum { FSM_FILE, INPUTS_FILE, MAP_FILE, DOT_FILE, FILE_COUNT };
 
 /* In the same order as the enum above. */
-static const char *const extensions[FILE_COUNT] = {".fsm", ".inputs", ".map"};
+static const char *const extensions[FILE_COUNT] = {
+    ".fsm", ".inputs", ".map", ".dot"
+};
 
 /* One output file. Both fields are NULL if it was not created. */
 typedef struct {
@@ -108,6 +127,7 @@ bool write_output_files(const char *source_path, const Program *program,
         write_fsm(machine, outputs[FSM_FILE].file);
         write_inputs(letters, outputs[INPUTS_FILE].file);
         write_map(machine, program->decls, outputs[MAP_FILE].file);
+        write_dot(machine, program, outputs[DOT_FILE].file);
     }
 
     /* Every file that was created must be closed, even after a failure. */
