@@ -9,6 +9,7 @@
 #include "machine.h"
 #include "output.h"
 #include "parser.h"
+#include "run_line.h"
 #include "scanner.h"
 #include "semantic.h"
 
@@ -29,12 +30,6 @@ static bool uses_unfinished_feature(const char *path, const Program *program) {
             line = d->line;
         }
     }
-    for (const RunItem *item = program->run; item != NULL; item = item->next) {
-        if (item->kind == RUN_REPEAT && feature == NULL) {
-            feature = "repeat";
-            line = item->line;
-        }
-    }
     if (program->asserts != NULL && feature == NULL) {
         feature = "assert";
         line = program->asserts->line;
@@ -47,21 +42,35 @@ static bool uses_unfinished_feature(const char *path, const Program *program) {
     return feature != NULL;
 }
 
+/* Writes the output files next to `path`. Returns the exit code for main. */
+static int write_results(const char *path, const Program *program,
+                         const Machine *machine) {
+    char *letters = run_line_expand(program->run);
+    if (letters == NULL) {
+        fprintf(stderr, "%s: Out of memory.\n", path);
+        return EXIT_OUT_OF_MEMORY;
+    }
+
+    int result = 0;
+    if (write_output_files(path, program, machine, letters)) {
+        printf("%s: compiled machine '%s'\n", path, program->machine_name);
+    } else {
+        fprintf(stderr, "%s: Cannot write the output files.\n", path);
+        result = EXIT_CANT_WRITE;
+    }
+    free(letters);
+    return result;
+}
+
 /* Builds the state machine for a program that has no errors in its source,
- * and writes the output files next to `path`. Returns the exit code for main. */
+ * and writes the output files. Returns the exit code for main. */
 static int generate(const char *path, const Program *program) {
     Machine machine;
     int result = 0;
 
     switch (machine_build(&machine, program)) {
         case MACHINE_OK:
-            if (write_output_files(path, program, &machine)) {
-                printf("%s: compiled machine '%s'\n", path,
-                       program->machine_name);
-            } else {
-                fprintf(stderr, "%s: Cannot write the output files.\n", path);
-                result = EXIT_CANT_WRITE;
-            }
+            result = write_results(path, program, &machine);
             break;
         case MACHINE_TOO_LARGE:
             fprintf(stderr, "%s: The machine needs more than %d "

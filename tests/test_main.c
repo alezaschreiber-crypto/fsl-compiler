@@ -11,6 +11,7 @@
 #include "machine.h"
 #include "output.h"
 #include "parser.h"
+#include "run_line.h"
 #include "semantic.h"
 #include "state.h"
 #include "symbol_table.h"
@@ -3186,13 +3187,14 @@ static bool write_to_buffers(const char *source, char fsm[OUTPUT_BUFFER_SIZE],
     ok = parse_source(source, &parser, &program) && ok;
     FILE *fsm_file = tmpfile();
     FILE *inputs_file = tmpfile();
-    ok = ok && fsm_file != NULL && inputs_file != NULL;
+    char *letters = run_line_expand(program.run);
+    ok = ok && fsm_file != NULL && inputs_file != NULL && letters != NULL;
     if (ok) {
         write_fsm(&machine, fsm_file);
         rewind(fsm_file);
         fsm[fread(fsm, 1, OUTPUT_BUFFER_SIZE - 1, fsm_file)] = '\0';
 
-        write_inputs(program.run, inputs_file);
+        write_inputs(letters, inputs_file);
         rewind(inputs_file);
         inputs[fread(inputs, 1, OUTPUT_BUFFER_SIZE - 1, inputs_file)] = '\0';
     }
@@ -3203,6 +3205,7 @@ static bool write_to_buffers(const char *source, char fsm[OUTPUT_BUFFER_SIZE],
     if (inputs_file != NULL) {
         fclose(inputs_file);
     }
+    free(letters);
     machine_free(&machine);
     program_free(&program);
     return ok;
@@ -3278,6 +3281,73 @@ static void test_write_map_match_register_is_a_bool(void) {
 
 static void test_write_map_without_registers(void) {
     CHECK(has_map("machine t\non a { }\n", "0\n"));
+}
+
+/* ---- expanding the run line ---- */
+
+/* True if the run line of `source` expands to exactly `expected`. */
+static bool expands_to(const char *source, const char *expected) {
+    Parser parser;
+    Program program;
+    SemanticError error;
+    char *letters = NULL;
+
+    bool ok = parse_source(source, &parser, &program) &&
+              semantic_check(&program, &error);
+    if (ok) {
+        letters = run_line_expand(program.run);
+    }
+    ok = letters != NULL && strcmp(letters, expected) == 0 &&
+         run_line_length(program.run) == (long long)strlen(expected);
+    free(letters);
+    program_free(&program);
+    return ok;
+}
+
+static void test_expand_handout_example(void) {
+    CHECK(expands_to("machine t\nrun \"c\" repeat 2 { \"cp\" } \"p\"\n",
+                     "ccpcpp"));
+}
+
+static void test_expand_without_repeat(void) {
+    CHECK(expands_to("machine t\nrun \"ab\" \"\" \"c\"\n", "abc"));
+    CHECK(expands_to("machine t\nrun \"\"\n", ""));
+    CHECK(expands_to("machine t\n", ""));  /* no run line */
+}
+
+static void test_expand_nested_repeats(void) {
+    CHECK(expands_to("machine t\n"
+                     "run repeat 2 { \"a\" repeat 3 { \"b\" } \"c\" }\n",
+                     "abbbcabbbc"));
+}
+
+static void test_expand_repeat_once_or_never(void) {
+    CHECK(expands_to("machine t\nrun \"a\" repeat 1 { \"b\" } \"c\"\n",
+                     "abc"));
+    CHECK(expands_to("machine t\nrun \"a\" repeat 0 { \"b\" } \"c\"\n",
+                     "ac"));
+}
+
+static void test_check_run_line_length_limit(void) {
+    /* Exactly the limit is allowed, and one more letter is not. */
+    CHECK(passes_checks("machine t\nrun repeat 1000000 { \"a\" }\n"));
+    CHECK(check_fails_with("machine t\n\nrun repeat 1000000 { \"a\" } \"b\"\n",
+                           3, "more than 1000000 letters"));
+}
+
+static void test_check_run_line_length_does_not_overflow(void) {
+    CHECK(check_fails_with(
+        "machine t\n"
+        "run repeat 1000000 { repeat 1000000 { repeat 1000000 {\n"
+        "    repeat 1000000 { \"a\" } } } }\n",
+        2, "more than 1000000 letters"));
+}
+
+static void test_expand_huge_repeat_of_nothing(void) {
+    /* This must finish quickly instead of looping 10^18 times. */
+    CHECK(expands_to("machine t\n"
+                     "run repeat 1000000 { repeat 1000000 {\n"
+                     "    repeat 1000000 { \"\" } } }\n", ""));
 }
 
 int main(void) {
@@ -3606,6 +3676,14 @@ int main(void) {
     RUN_TEST(test_write_map_uses_declaration_order);
     RUN_TEST(test_write_map_match_register_is_a_bool);
     RUN_TEST(test_write_map_without_registers);
+
+    RUN_TEST(test_expand_handout_example);
+    RUN_TEST(test_expand_without_repeat);
+    RUN_TEST(test_expand_nested_repeats);
+    RUN_TEST(test_expand_repeat_once_or_never);
+    RUN_TEST(test_check_run_line_length_limit);
+    RUN_TEST(test_check_run_line_length_does_not_overflow);
+    RUN_TEST(test_expand_huge_repeat_of_nothing);
 
     
 

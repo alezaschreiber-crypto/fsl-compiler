@@ -16,17 +16,17 @@ void write_fsm(const Machine *machine, FILE *out);
  * must come from the program that `machine` was built from. */
 void write_map(const Machine *machine, const Decl *decls, FILE *out);
 
-/* Writes the simulator's inputs file: the letters of the run line, one per
- * line. Writes nothing if there is no run line. */
-void write_inputs(const RunItem *run, FILE *out);
+/* Writes the simulator's inputs file: each of `letters` on its own line. */
+void write_inputs(const char *letters, FILE *out);
 
 /*
  * Creates NAME.fsm, NAME.inputs and NAME.map, where NAME is the name of the
- * machine, in the same directory as the source file. Replaces files that already
- * exist. If any file cannot be written, removes the ones it created and
- * returns false, so there are either three complete files or none.
+ * machine, in the same directory as the source file. `letters` is the
+ * expanded run line. Replaces files that already exist. If any file cannot
+ * be written, removes the ones it created and returns false, so there are
+ * either three complete files or none.
  */
 bool write_output_files(const char *source_path, const Program *program,
-                        const Machine *machine);
+                        const Machine *machine, const char *letters);
 
 #endif

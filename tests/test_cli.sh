@@ -71,6 +71,14 @@ check_file "definition file" t.fsm '0:c>1
 check_file "inputs file" t.inputs 'c'
 check_file "map file" t.map '0 x=0
 1 x=1'
+check_source "repeat in the run line" 0 "compiled machine 't'" \
+    'run "c" repeat 2 { "cp" } "p"'
+check_file "repeated inputs" t.inputs 'c
+c
+p
+c
+p
+p'
 rm -f "$dir/t.fsm" "$dir/t.inputs" "$dir/t.map"
 check "ast option" 0 "machine t" --ast "$dir/program.fsl"
 check "tokens option" 0 "MACHINE" --tokens "$dir/program.fsl"
@@ -95,6 +103,8 @@ check_source "two handlers for a letter" 65 "line 3: Input 'c' already" \
     'on c { }
 on c { }'
 check_source "bad run string" 65 "line 2: Run string" 'run "A"'
+check_source "run line too long" 65 "line 2: The run line has more than" \
+    'run repeat 1000 { repeat 1001 { "a" } }'
 check_source "assert without run" 65 "line 2: 'assert' needs a 'run'" \
     'assert final true'
 check_source "too many transitions" 65 "needs more than 100 transitions" \

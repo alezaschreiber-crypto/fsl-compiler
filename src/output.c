@@ -10,12 +10,9 @@ void write_fsm(const Machine *machine, FILE *out) {
     }
 }
 
-void write_inputs(const RunItem *run, FILE *out) {
-    /* `repeat` is added in step 40. Until then main.c rejects it. */
-    for (const RunItem *item = run; item != NULL; item = item->next) {
-        for (const char *c = item->text; *c != '\0'; c++) {
-            fprintf(out, "%c\n", *c);
-        }
+void write_inputs(const char *letters, FILE *out) {
+    for (const char *c = letters; *c != '\0'; c++) {
+        fprintf(out, "%c\n", *c);
     }
 }
 
@@ -92,7 +89,7 @@ static bool close_output(OutputFile *output) {
 }
 
 bool write_output_files(const char *source_path, const Program *program,
-                        const Machine *machine) {
+                        const Machine *machine, const char *letters) {
     OutputFile outputs[FILE_COUNT] = {{NULL, NULL}};
     bool ok = true;
 
@@ -104,7 +101,7 @@ bool write_output_files(const char *source_path, const Program *program,
 
     if (ok) {
         write_fsm(machine, outputs[FSM_FILE].file);
-        write_inputs(program->run, outputs[INPUTS_FILE].file);
+        write_inputs(letters, outputs[INPUTS_FILE].file);
         write_map(machine, program->decls, outputs[MAP_FILE].file);
     }
 

@@ -1,4 +1,5 @@
 #include "alphabet.h"
+#include "run_line.h"
 #include "semantic.h"
 #include "symbol_table.h"
 
@@ -110,6 +111,18 @@ static bool check_run_items(const RunItem *item, SemanticError *error) {
                 return false;
             }
         }
+    }
+    return true;
+}
+
+/* Nested repeats can multiply to more letters than fit in memory, so the
+ * whole run line has a limit. */
+static bool check_run_length(const Program *program, SemanticError *error) {
+    if (run_line_length(program->run) > MAX_RUN_LETTERS) {
+        error->line = program->run_line;
+        snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                 "The run line has more than %d letters.", MAX_RUN_LETTERS);
+        return false;
     }
     return true;
 }
@@ -372,6 +385,7 @@ bool semantic_check(const Program *program, SemanticError *error) {
               check_initial_values(program->decls, error) &&
               check_handlers(program->handlers, error) &&
               check_run_items(program->run, error) &&
+              check_run_length(program, error) &&
               check_assert_has_run(program, error) &&
               check_undeclared_registers(&table, program, error) &&
               check_types(&table, program, error);
