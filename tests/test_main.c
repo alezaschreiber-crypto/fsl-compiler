@@ -2120,6 +2120,88 @@ static void test_syntax_error_wrong_token_on_same_line_blames_that_line(void) {
     CHECK(fails_with("machine t\nreg\nx bool = true\n", 3, "Expect ':'"));
 }
 
+static void test_syntax_error_missing_pattern_blames_the_match_line(void) {
+    CHECK(fails_with("machine t\nmatch m\non a { }\n", 2, "Expect '/' to start"));
+    CHECK(fails_with("machine t\nmatch m", 2, "Expect '/' to start"));
+    CHECK(fails_with("machine t\nmatch m abc\n", 2, "Expect '/' to start"));
+    /* Here the pattern exists, and its own line has the mistake. */
+    CHECK(fails_with("machine t\nmatch m\n/ab\n", 3, "Unterminated pattern"));
+}
+
+/* ---- nesting limits ---- */
+
+/* Fills `out` with `before`, then `count` copies of `part`, then `after`. */
+static void repeat_text(char *out, const char *before, const char *part,
+                        int count, const char *after) {
+    strcpy(out, before);
+    char *end = out + strlen(out);
+    for (int i = 0; i < count; i++) {
+        strcpy(end, part);
+        end += strlen(part);
+    }
+    strcpy(end, after);
+}
+
+static void test_expression_size_limit(void) {
+    char source[10 * MAX_EXPRESSION_PARTS];
+    Parser parser;
+    Program program;
+
+    /* The first 0 and the last 0 are two parts, and each "+0" adds one. */
+    repeat_text(source, "machine t\nrun \"a\"\nassert final 0", "+0",
+                MAX_EXPRESSION_PARTS - 1, " == 0\n");
+    CHECK(fails_with(source, 3, "Expression is too long"));
+    repeat_text(source, "machine t\nrun \"a\"\nassert final 0", "+0",
+                MAX_EXPRESSION_PARTS - 2, " == 0\n");
+    CHECK(parse_source(source, &parser, &program));
+    program_free(&program);
+
+    repeat_text(source, "machine t\nassert final ", "!",
+                MAX_EXPRESSION_PARTS, "true\n");
+    CHECK(fails_with(source, 2, "Expression is too long"));
+    repeat_text(source, "machine t\nassert final ", "(",
+                MAX_EXPRESSION_PARTS, "true\n");
+    CHECK(fails_with(source, 2, "Expression is too long"));
+}
+
+static void test_expression_size_starts_again_for_each_expression(void) {
+    char source[20 * MAX_EXPRESSION_PARTS];
+    Parser parser;
+    Program program;
+    repeat_text(source, "machine t\nrun \"a\"\n", "assert final true\n",
+                MAX_EXPRESSION_PARTS + 1, "");
+    CHECK(parse_source(source, &parser, &program));
+    program_free(&program);
+}
+
+static void test_nested_if_limit(void) {
+    char source[20 * MAX_NESTING];
+    repeat_text(source, "machine t\non a {\n", "if true { ",
+                MAX_NESTING + 1, "");
+    CHECK(fails_with(source, 3, "nested too deeply"));
+}
+
+static void test_nested_repeat_limit(void) {
+    char source[20 * MAX_NESTING];
+    repeat_text(source, "machine t\nrun ", "repeat 1 { ", MAX_NESTING + 1, "");
+    CHECK(fails_with(source, 2, "nested too deeply"));
+}
+
+static void test_nesting_level_goes_down_again(void) {
+    /* Many blocks in a row are not nested. */
+    char source[20 * MAX_NESTING];
+    Parser parser;
+    Program program;
+    repeat_text(source, "machine t\non a {\n", "if true { }\n",
+                MAX_NESTING + 1, "}\n");
+    CHECK(parse_source(source, &parser, &program));
+    program_free(&program);
+    repeat_text(source, "machine t\nrun ", "repeat 1 { \"\" } ",
+                MAX_NESTING + 1, "\n");
+    CHECK(parse_source(source, &parser, &program));
+    program_free(&program);
+}
+
 /* ---- symbol table ---- */
 
 /* Parses `source` and builds its symbol table. The caller must free both
@@ -4037,6 +4119,12 @@ int main(void) {
     RUN_TEST(test_syntax_error_missing_at_end_of_line_blames_that_line);
     RUN_TEST(test_syntax_error_missing_closing_brace_blames_last_code_line);
     RUN_TEST(test_syntax_error_wrong_token_on_same_line_blames_that_line);
+    RUN_TEST(test_syntax_error_missing_pattern_blames_the_match_line);
+    RUN_TEST(test_expression_size_limit);
+    RUN_TEST(test_expression_size_starts_again_for_each_expression);
+    RUN_TEST(test_nested_if_limit);
+    RUN_TEST(test_nested_repeat_limit);
+    RUN_TEST(test_nesting_level_goes_down_again);
     RUN_TEST(test_symbol_table_number_register);
     RUN_TEST(test_symbol_table_bool_register);
     RUN_TEST(test_symbol_table_match_is_a_read_only_bool);

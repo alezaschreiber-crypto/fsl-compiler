@@ -10,6 +10,11 @@
 /* Longest error message the parser will store, including the '\0'. */
 #define PARSER_MESSAGE_SIZE 200
 
+/* Limits that keep recursion from using up the stack. Both are far more than
+ * a real program needs. */
+#define MAX_EXPRESSION_PARTS 1000  /* operands, '(', '!' and unary '-' */
+#define MAX_NESTING 1000           /* `if` or `repeat` inside each other */
+
 typedef struct {
     Scanner scanner;
     Token current;   /* the token being looked at (one token of lookahead) */
@@ -18,6 +23,8 @@ typedef struct {
     bool panic_mode; /* true after an error, until the parser resynchronizes */
     int error_line;  /* line of the first error, 0 if none */
     char error_message[PARSER_MESSAGE_SIZE]; /* text of the first error */
+    int expression_parts; /* parts read so far in the current expression */
+    int nesting;          /* how many `if`s or `repeat`s we are inside */
 } Parser;
 
 /* Prepares `parser` to parse `source`, which must outlive the parser,

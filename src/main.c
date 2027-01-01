@@ -14,7 +14,6 @@
 #include "scanner.h"
 #include "semantic.h"
 
-#define EXIT_BAD_SOURCE 65     /* the FSL program has errors */
 #define EXIT_OUT_OF_MEMORY 71
 #define EXIT_CANT_WRITE 73    /* an output file could not be written */
 
@@ -117,6 +116,12 @@ static int compile(const char *path, const char *source, bool print_ast) {
     return result;
 }
 
+/* True if `path` ends in ".fsl". */
+static bool is_fsl_file(const char *path) {
+    const char *dot = strrchr(path, '.');
+    return dot != NULL && strcmp(dot, ".fsl") == 0;
+}
+
 int main(int argc, char *argv[]) {
     bool dump_tokens = false;
     bool print_ast = false;
@@ -135,8 +140,19 @@ int main(int argc, char *argv[]) {
         return EXIT_USAGE;
     }
 
+    /* No output file ends in .fsl, so the source is never overwritten. */
+    if (!is_fsl_file(path)) {
+        fprintf(stderr, "fslc: \"%s\" must be a .fsl file\n", path);
+        return EXIT_USAGE;
+    }
+
     int error_code = 0;
     char *source = read_file(path, &error_code);
+    if (source == NULL && error_code == EXIT_BAD_SOURCE) {
+        fprintf(stderr, "%s: The file contains a NUL byte, so it is not a "
+                        "text file.\n", path);
+        return error_code;
+    }
     if (source == NULL) {
         fprintf(stderr, "fslc: cannot read \"%s\"\n", path);
         return error_code;

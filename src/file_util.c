@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "file_util.h"
 
@@ -35,6 +36,12 @@ char *read_file(const char *path, int *error_code) {
     if (bytes_read < (size_t)size) { //short read- something went wrong
         free(buffer);
         *error_code = EXIT_CANT_READ;
+        return NULL;
+    }
+
+    if (memchr(buffer, '\0', bytes_read) != NULL) {
+        free(buffer);
+        *error_code = EXIT_BAD_SOURCE;
         return NULL;
     }
 

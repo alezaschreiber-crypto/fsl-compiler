@@ -61,6 +61,8 @@ void parser_init(Parser *parser, const char *source) {
     parser->panic_mode = false;
     parser->error_line = 0;
     parser->error_message[0] = '\0';
+    parser->expression_parts = 0;
+    parser->nesting = 0;
     /* Give `previous` a harmless value before the first advance. */
     parser->previous.type = TOKEN_EOF;
     parser->previous.start = source;
@@ -299,8 +301,16 @@ static Expr *parse_primary(Parser *parser) {
     return NULL;
 }
 
-/* Prefix operators: ! and unary -. They bind tighter than any binary one. */
+/* Prefix operators: ! and unary -. They bind tighter than any binary one.
+ * Every operand, parenthesis and prefix operator comes through here, so this
+ * is where the size of an expression is limited. */
 static Expr *parse_unary(Parser *parser) {
+    if (parser->expression_parts == MAX_EXPRESSION_PARTS) {
+        parser_error_at_current(parser, "Expression is too long.");
+        return NULL;
+    }
+    parser->expression_parts++;
+
     if (parser_match(parser, TOKEN_BANG) || parser_match(parser, TOKEN_MINUS)) {
         Operator op = parser->previous.type == TOKEN_BANG ? OP_NOT : OP_NEG;
         int line = parser->previous.line;
@@ -350,8 +360,21 @@ static Expr *parse_precedence(Parser *parser, Precedence min_prec) { //Pratt alg
 }
 
 Expr *parser_parse_expression(Parser *parser) {
+    parser->expression_parts = 0;
     return parse_precedence(parser, PREC_OR);
 }
+/* Counts one more `if` or `repeat` inside the others. The caller must lower
+ * `nesting` again afterwards. Reports an error and returns false if that is
+ * too deep. */
+static bool enter_nesting(Parser *parser) {
+    if (parser->nesting == MAX_NESTING) {
+        parser_error_at_previous(parser, "Blocks are nested too deeply.");
+        return false;
+    }
+    parser->nesting++;
+    return true;
+}
+
 /* ---- statements --------------------------- */
 
 static Stmt *parse_statement(Parser *parser);
@@ -418,7 +441,12 @@ static Stmt *parse_if(Parser *parser) { //called after consuming "if"
 
 static Stmt *parse_statement(Parser *parser) {
     if (parser_match(parser, TOKEN_IF)) { //if
-        return parse_if(parser);
+        if (!enter_nesting(parser)) {
+            return NULL;
+        }
+        Stmt *stmt = parse_if(parser);
+        parser->nesting--;
+        return stmt;
     }
     if (parser_match(parser, TOKEN_IDENTIFIER)) { //identifier- starts assignment
         return parse_assignment(parser);
@@ -557,7 +585,11 @@ static RunItem *parse_run_item(Parser *parser) {
         return NULL;
     }
 
+    if (!enter_nesting(parser)) {
+        return NULL;
+    }
     RunItem *body = parse_run_items(parser, true);
+    parser->nesting--;
     if (parser->had_error) {
         run_free(body);
         return NULL;
@@ -650,7 +682,11 @@ static bool advance_to_pattern(Parser *parser) {
     parser->previous = parser->current;
     parser->current = scanner_pattern(&parser->scanner);
     if (parser->current.type == TOKEN_ERROR) {
-        record_scanner_error(parser);
+        if (*parser->scanner.start == '/') {
+            record_scanner_error(parser);  /* it has no closing slash */
+        } else {
+            error_missing(parser, "Expect '/' to start a pattern.");
+        }
         return false;
     }
     return true;
