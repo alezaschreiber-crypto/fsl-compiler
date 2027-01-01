@@ -12,6 +12,7 @@
 #include "machine.h"
 #include "output.h"
 #include "parser.h"
+#include "pattern.h"
 #include "run_line.h"
 #include "semantic.h"
 #include "state.h"
@@ -3484,6 +3485,145 @@ static void test_assert_may_come_before_the_run_line(void) {
                              "run \"a\"\non a { x = 1 }\n") == 0);
 }
 
+/* ---- match patterns ---- */
+
+/* Writes `tree` at `end` with parentheses around every operator, so that
+ * the text shows the shape of the tree. Returns the new end. */
+static char *describe_pattern(char *end, const Pattern *tree) {
+    if (tree->kind == PATTERN_LETTER) {
+        *end++ = tree->letter;
+        return end;
+    }
+    if (tree->kind == PATTERN_ANY) {
+        *end++ = '.';
+        return end;
+    }
+
+    *end++ = '(';
+    end = describe_pattern(end, tree->left);
+    switch (tree->kind) {
+        case PATTERN_STAR:     *end++ = '*'; break;
+        case PATTERN_PLUS:     *end++ = '+'; break;
+        case PATTERN_OPTIONAL: *end++ = '?'; break;
+        case PATTERN_CHOICE:   *end++ = '|'; break;
+        default:               break;  /* a sequence has no symbol */
+    }
+    if (tree->right != NULL) {
+        end = describe_pattern(end, tree->right);
+    }
+    *end++ = ')';
+    return end;
+}
+
+/* True if `pattern` parses into the tree that `expected` describes. Only for
+ * short patterns. */
+static bool pattern_is(const char *pattern, const char *expected) {
+    char message[PATTERN_MESSAGE_SIZE];
+    char actual[200];
+    Pattern *tree = pattern_parse(pattern, message);
+    if (tree == NULL) {
+        return false;
+    }
+    char *end = describe_pattern(actual, tree);
+    *end = '\0';
+    pattern_free(tree);
+    return strcmp(actual, expected) == 0;
+}
+
+/* True if `pattern` is rejected with a message that contains `expected`. */
+static bool pattern_fails(const char *pattern, const char *expected) {
+    char message[PATTERN_MESSAGE_SIZE] = "";
+    Pattern *tree = pattern_parse(pattern, message);
+    bool failed = tree == NULL;
+    pattern_free(tree);
+    return failed && strstr(message, expected) != NULL;
+}
+
+static void test_match_pattern_single_items(void) {
+    CHECK(pattern_is("a", "a"));
+    CHECK(pattern_is(".", "."));
+    CHECK(pattern_is("a*", "(a*)"));
+    CHECK(pattern_is("a+", "(a+)"));
+    CHECK(pattern_is("a?", "(a?)"));
+    CHECK(pattern_is("(a)", "a"));
+}
+
+static void test_match_pattern_sequence_and_choice_go_left_to_right(void) {
+    CHECK(pattern_is("abc", "((ab)c)"));
+    CHECK(pattern_is("a|b|c", "((a|b)|c)"));
+}
+
+static void test_match_pattern_precedence(void) {
+    CHECK(pattern_is("ab*", "(a(b*))"));      /* * only repeats the b */
+    CHECK(pattern_is("ab|cd", "((ab)|(cd))"));
+    CHECK(pattern_is("a|b*", "(a|(b*))"));
+}
+
+static void test_match_pattern_parentheses_change_the_shape(void) {
+    CHECK(pattern_is("(ab)*", "((ab)*)"));
+    CHECK(pattern_is("a(b|c)d", "((a(b|c))d)"));
+    CHECK(pattern_is("((a))", "a"));
+}
+
+static void test_match_pattern_repeated_operators(void) {
+    CHECK(pattern_is("a*?", "((a*)?)"));
+}
+
+static void test_match_pattern_handout_example(void) {
+    CHECK(pattern_is(".*abc", "((((.*)a)b)c)"));
+}
+
+static void test_match_pattern_rejects_missing_parts(void) {
+    CHECK(pattern_fails("", "the pattern ended"));
+    CHECK(pattern_fails("a|", "the pattern ended"));
+    CHECK(pattern_fails("|a", "got '|'"));
+    CHECK(pattern_fails("a||b", "got '|'"));
+    CHECK(pattern_fails("()", "got ')'"));
+}
+
+static void test_match_pattern_rejects_nothing_to_repeat(void) {
+    CHECK(pattern_fails("*a", "nothing before '*'"));
+    CHECK(pattern_fails("a|+", "nothing before '+'"));
+    CHECK(pattern_fails("(?a)", "nothing before '?'"));
+}
+
+static void test_match_pattern_rejects_unmatched_parentheses(void) {
+    CHECK(pattern_fails("(ab", "'(' has no matching ')'"));
+    CHECK(pattern_fails("((a)", "'(' has no matching ')'"));
+    CHECK(pattern_fails("ab)", "')' has no matching '('"));
+    CHECK(pattern_fails("a)*(b", "')' has no matching '('"));
+}
+
+static void test_match_pattern_rejects_other_characters(void) {
+    CHECK(pattern_fails("aBc", "got 'B'"));
+    CHECK(pattern_fails("a b", "got ' '"));
+    CHECK(pattern_fails("a[bc]", "got '['"));
+    CHECK(pattern_fails("7", "got '7'"));
+}
+
+static void test_match_pattern_length_limit(void) {
+    char pattern[MAX_PATTERN_LENGTH + 2];
+    char message[PATTERN_MESSAGE_SIZE];
+    memset(pattern, 'a', sizeof(pattern));
+
+    pattern[MAX_PATTERN_LENGTH] = '\0';
+    Pattern *tree = pattern_parse(pattern, message);
+    CHECK(tree != NULL);
+    pattern_free(tree);
+
+    pattern[MAX_PATTERN_LENGTH] = 'a';
+    pattern[MAX_PATTERN_LENGTH + 1] = '\0';
+    CHECK(pattern_fails(pattern, "longer than 1000"));
+}
+
+static void test_check_bad_pattern_has_name_and_line(void) {
+    CHECK(check_fails_with("machine t\nmatch ok /a/\nmatch code /a(b/\n",
+                           3, "Bad pattern for 'code': A '('"));
+    CHECK(check_fails_with("machine t\nmatch code //\n",
+                           2, "Bad pattern for 'code': Expect a letter"));
+    CHECK(passes_checks("machine t\nmatch code /(a|b)+c?.*/\n"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -3827,6 +3967,19 @@ int main(void) {
     RUN_TEST(test_assert_looks_at_the_end_not_the_middle);
     RUN_TEST(test_assert_with_repeat_and_empty_run);
     RUN_TEST(test_assert_may_come_before_the_run_line);
+
+    RUN_TEST(test_match_pattern_single_items);
+    RUN_TEST(test_match_pattern_sequence_and_choice_go_left_to_right);
+    RUN_TEST(test_match_pattern_precedence);
+    RUN_TEST(test_match_pattern_parentheses_change_the_shape);
+    RUN_TEST(test_match_pattern_repeated_operators);
+    RUN_TEST(test_match_pattern_handout_example);
+    RUN_TEST(test_match_pattern_rejects_missing_parts);
+    RUN_TEST(test_match_pattern_rejects_nothing_to_repeat);
+    RUN_TEST(test_match_pattern_rejects_unmatched_parentheses);
+    RUN_TEST(test_match_pattern_rejects_other_characters);
+    RUN_TEST(test_match_pattern_length_limit);
+    RUN_TEST(test_check_bad_pattern_has_name_and_line);
 
     
 

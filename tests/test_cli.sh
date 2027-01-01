@@ -114,6 +114,8 @@ check_source "two handlers for a letter" 65 "line 3: Input 'c' already" \
     'on c { }
 on c { }'
 check_source "bad run string" 65 "line 2: Run string" 'run "A"'
+check_source "bad match pattern" 65 "line 2: Bad pattern for 'm': A '(' has" \
+    'match m /(a/'
 check_source "run line too long" 65 "line 2: The run line has more than" \
     'run repeat 1000 { repeat 1001 { "a" } }'
 check_source "assert without run" 65 "line 2: 'assert' needs a 'run'" \

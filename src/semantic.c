@@ -1,4 +1,5 @@
 #include "alphabet.h"
+#include "pattern.h"
 #include "run_line.h"
 #include "semantic.h"
 #include "symbol_table.h"
@@ -44,6 +45,25 @@ static bool check_initial_values(const Decl *decls, SemanticError *error) {
                      d->initial, d->name, d->low, d->high);
             return false;
         }
+    }
+    return true;
+}
+
+/* Every `match` needs a valid pattern. */
+static bool check_patterns(const Decl *decls, SemanticError *error) {
+    for (const Decl *d = decls; d != NULL; d = d->next) {
+        if (d->kind != DECL_MATCH) {
+            continue;
+        }
+        char message[PATTERN_MESSAGE_SIZE];
+        Pattern *pattern = pattern_parse(d->pattern, message);
+        if (pattern == NULL) {
+            error->line = d->line;
+            snprintf(error->message, SEMANTIC_MESSAGE_SIZE,
+                     "Bad pattern for '%s': %s", d->name, message);
+            return false;
+        }
+        pattern_free(pattern);  /* only checking; step 44 uses the tree */
     }
     return true;
 }
@@ -383,6 +403,7 @@ bool semantic_check(const Program *program, SemanticError *error) {
     /* Later steps add more checks here, joined with &&. */
     bool ok = check_duplicate_registers(&table, error) &&
               check_initial_values(program->decls, error) &&
+              check_patterns(program->decls, error) &&
               check_handlers(program->handlers, error) &&
               check_run_items(program->run, error) &&
               check_run_length(program, error) &&
