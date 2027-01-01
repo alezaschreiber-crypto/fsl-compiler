@@ -15,7 +15,7 @@
 #include "semantic.h"
 
 #define EXIT_OUT_OF_MEMORY 71
-#define EXIT_CANT_WRITE 73    /* an output file could not be written */
+#define EXIT_CANT_WRITE 73    /* some output could not be written */
 
 /* Runs `letters` through the machine and checks every assert in the state
  * where it ends. Returns the exit code for main. */
@@ -168,5 +168,11 @@ int main(int argc, char *argv[]) {
     }
 
     free(source);
+
+    /* Printed text may wait in memory until fflush really writes it. */
+    if (fflush(stdout) != 0 || ferror(stdout)) {
+        fprintf(stderr, "fslc: cannot write to standard output\n");
+        result = EXIT_CANT_WRITE;
+    }
     return result;
 }

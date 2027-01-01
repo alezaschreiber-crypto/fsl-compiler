@@ -208,5 +208,17 @@ check "cannot write output" 73 "Cannot write the output files" \
 fslc=$real_fslc
 check_no_output "after a write failed"
 
+# the same for text that is printed into a file
+for option in --ast --tokens; do
+    checks=$((checks + 1))
+    limited_fslc $option "$dir/program.fsl" > "$dir/out.txt" 2> /dev/null
+    actual=$?
+    if [ "$actual" -ne 73 ]; then
+        failed=$((failed + 1))
+        echo "  FAIL $option to a full disk: expected exit 73, got $actual"
+    fi
+done
+rm -f "$dir/out.txt"
+
 echo "$checks command line checks, $failed failed"
 [ "$failed" -eq 0 ]
