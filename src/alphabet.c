@@ -17,6 +17,16 @@ static void mark_run_letters(bool used[ALPHABET_SIZE], const RunItem *item) {
     }
 }
 
+/* Marks every letter in the text of a pattern, and skips symbols like *. */
+static void mark_pattern_letters(bool used[ALPHABET_SIZE],
+                                 const char *pattern) {
+    for (const char *c = pattern; *c != '\0'; c++) {
+        if (*c >= 'a' && *c <= 'z') {
+            used[*c - 'a'] = true;
+        }
+    }
+}
+
 void alphabet_collect(char letters[ALPHABET_SIZE + 1],
                       const Program *program) {
     bool used[ALPHABET_SIZE] = {false};
@@ -25,6 +35,11 @@ void alphabet_collect(char letters[ALPHABET_SIZE + 1],
         used[h->letter[0] - 'a'] = true;
     }
     mark_run_letters(used, program->run);
+    for (const Decl *d = program->decls; d != NULL; d = d->next) {
+        if (d->kind == DECL_MATCH) {
+            mark_pattern_letters(used, d->pattern);
+        }
+    }
 
     /* Going from 'a' to 'z' puts the letters in alphabetical order. */
     int count = 0;

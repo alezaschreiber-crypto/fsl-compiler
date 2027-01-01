@@ -38,10 +38,13 @@ static const Handler *find_handler(const Handler *handlers, char letter) {
 }
 
 bool find_next_state(State *next, const State *current, char letter,
-                     const Program *program, const SymbolTable *table) {
+                     const Program *program, const SymbolTable *table,
+                     const MatcherList *matchers) {
     if (!state_copy(next, current)) {
         return false;
     }
+    matcher_list_step(matchers, current, letter, next);
+
     const Handler *handler = find_handler(program->handlers, letter);
     if (handler != NULL) {
         run_statements(handler->body, table, next);

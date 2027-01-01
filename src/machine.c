@@ -4,6 +4,7 @@
 #include "alphabet.h"
 #include "execute.h"
 #include "machine.h"
+#include "matcher.h"
 #include "symbol_table.h"
 
 #define NOT_FOUND (-1)
@@ -52,14 +53,15 @@ static bool add_transition(Machine *machine, int from, char letter, int to) {
  * transition. If it leads to a new state, adds the state too. */
 static MachineResult follow_letter(Machine *machine, int from, char letter,
                                    const Program *program,
-                                   const SymbolTable *table) {
+                                   const SymbolTable *table,
+                                   const MatcherList *matchers) {
     if (machine->transition_count == MAX_TRANSITIONS) {
         return MACHINE_TOO_LARGE;  /* no room for this transition */
     }
 
     State next;
     if (!find_next_state(&next, &machine->states[from], letter, program,
-                         table)) {
+                         table, matchers)) {
         return MACHINE_OUT_OF_MEMORY;
     }
 
@@ -81,11 +83,13 @@ static MachineResult follow_letter(Machine *machine, int from, char letter,
 
 /* Fills an empty machine, starting from the initial values. */
 static MachineResult find_all_states(Machine *machine, const Program *program,
-                                     const SymbolTable *table) {
+                                     const SymbolTable *table,
+                                     const MatcherList *matchers) {
     State initial;
-    if (!state_init(&initial, program->decls)) {
+    if (!state_init(&initial, program->decls, matchers->node_count)) {
         return MACHINE_OUT_OF_MEMORY;
     }
+    matcher_list_start(matchers, &initial);
     if (!add_state(machine, initial)) {
         state_free(&initial);
         return MACHINE_OUT_OF_MEMORY;
@@ -99,7 +103,7 @@ static MachineResult find_all_states(Machine *machine, const Program *program,
     for (int from = 0; from < machine->state_count; from++) {
         for (const char *letter = letters; *letter != '\0'; letter++) {
             MachineResult result = follow_letter(machine, from, *letter,
-                                                 program, table);
+                                                 program, table, matchers);
             if (result != MACHINE_OK) {
                 return result;
             }
@@ -115,10 +119,18 @@ MachineResult machine_build(Machine *machine, const Program *program) {
     if (!symbol_table_build(&table, program->decls)) {
         return MACHINE_OUT_OF_MEMORY;
     }
-    MachineResult result = find_all_states(machine, program, &table);
+    MatcherList matchers;
+    if (!matcher_list_build(&matchers, program->decls)) {
+        symbol_table_free(&table);
+        return MACHINE_OUT_OF_MEMORY;
+    }
+
+    MachineResult result = find_all_states(machine, program, &table,
+                                           &matchers);
     if (result != MACHINE_OK) {
         machine_free(machine);
     }
+    matcher_list_free(&matchers);
     symbol_table_free(&table);
     return result;
 }

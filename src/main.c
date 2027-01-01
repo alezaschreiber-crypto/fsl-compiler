@@ -18,20 +18,6 @@
 #define EXIT_OUT_OF_MEMORY 71
 #define EXIT_CANT_WRITE 73    /* an output file could not be written */
 
-/* Reports the first `match`, which Phase 5 still has to add, so that such a
- * program is rejected instead of getting wrong output files. Returns true if
- * there is one. TODO: remove this when `match` works. */
-static bool uses_unfinished_feature(const char *path, const Program *program) {
-    for (const Decl *d = program->decls; d != NULL; d = d->next) {
-        if (d->kind == DECL_MATCH) {
-            fprintf(stderr, "%s: line %d: 'match' is not supported yet.\n",
-                    path, d->line);
-            return true;
-        }
-    }
-    return false;
-}
-
 /* Runs `letters` through the machine and checks every assert in the state
  * where it ends. Returns the exit code for main. */
 static int run_asserts(const char *path, const Program *program,
@@ -122,8 +108,6 @@ static int compile(const char *path, const char *source, bool print_ast) {
     } else if (!semantic_check(&program, &error)) {
         fprintf(stderr, "%s: ", path);
         semantic_print_error(&error, stderr);
-        result = EXIT_BAD_SOURCE;
-    } else if (uses_unfinished_feature(path, &program)) {
         result = EXIT_BAD_SOURCE;
     } else {
         result = generate(path, &program);

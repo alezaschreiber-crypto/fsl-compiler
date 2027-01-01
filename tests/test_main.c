@@ -10,6 +10,7 @@
 #include "evaluate.h"
 #include "execute.h"
 #include "machine.h"
+#include "matcher.h"
 #include "nfa.h"
 #include "output.h"
 #include "parser.h"
@@ -2682,7 +2683,7 @@ static bool build_state(const char *source, State *state) {
     Parser parser;
     Program program;
     bool parsed = parse_source(source, &parser, &program);
-    bool built = state_init(state, program.decls);
+    bool built = state_init(state, program.decls, 0);
     program_free(&program);
     return parsed && built;
 }
@@ -2772,7 +2773,7 @@ static long long evaluate_source(const char *expression) {
                               "reg no : bool = false\n"
                               "reg y : 0..9 = 5\n", &parser, &program);
     ready = symbol_table_build(&table, program.decls) && ready;
-    ready = state_init(&state, program.decls) && ready;
+    ready = state_init(&state, program.decls, 0) && ready;
 
     Expr *expr = parse_expr_source(expression, &parser);
     if (ready && expr != NULL) {
@@ -2868,6 +2869,7 @@ static bool ends_with(const char *source, const char *input,
     Parser parser;
     Program program;
     SymbolTable table;
+    MatcherList matchers;
     State state;
     State before;
     SemanticError error;
@@ -2875,12 +2877,17 @@ static bool ends_with(const char *source, const char *input,
     bool ok = parse_source(source, &parser, &program);
     ok = ok && semantic_check(&program, &error);
     ok = symbol_table_build(&table, program.decls) && ok;
-    ok = state_init(&state, program.decls) && ok;
+    ok = matcher_list_build(&matchers, program.decls) && ok;
+    ok = state_init(&state, program.decls, matchers.node_count) && ok;
+    if (ok) {
+        matcher_list_start(&matchers, &state);
+    }
 
     for (const char *c = input; ok && *c != '\0'; c++) {
         State next;
         ok = state_copy(&before, &state);
-        ok = find_next_state(&next, &state, *c, &program, &table) && ok;
+        ok = find_next_state(&next, &state, *c, &program, &table,
+                             &matchers) && ok;
         ok = ok && state_equals(&before, &state);
         state_free(&before);
         state_free(&state);
@@ -2891,6 +2898,7 @@ static bool ends_with(const char *source, const char *input,
     }
 
     state_free(&state);
+    matcher_list_free(&matchers);
     symbol_table_free(&table);
     program_free(&program);
     return ok;
@@ -3279,7 +3287,9 @@ static void test_write_map_uses_declaration_order(void) {
 }
 
 static void test_write_map_match_register_is_a_bool(void) {
-    CHECK(has_map("machine t\nmatch m /a/\n", "0 m=false\n"));
+    /* before any input, after "a", and after anything longer */
+    CHECK(has_map("machine t\nmatch m /a/\n",
+                  "0 m=false\n1 m=true\n2 m=false\n"));
 }
 
 static void test_write_map_without_registers(void) {
@@ -3741,6 +3751,75 @@ static void test_nfa_longest_pattern(void) {
     nfa_free(&nfa);
 }
 
+/* ---- match registers ---- */
+
+static void test_match_handout_example(void) {
+    /* State 1 has seen a, state 2 has seen ab, and state 3 has seen abc. */
+    const char *source = "machine t\nmatch code /.*abc/\n";
+    CHECK(has_transitions(source, "0:a>1 0:b>0 0:c>0 1:a>1 1:b>2 1:c>0 "
+                                  "2:a>1 2:b>0 2:c>3 3:a>1 3:b>0 3:c>0 "));
+    /* States 0 to 2 look the same but have matched different amounts. */
+    CHECK(has_map(source, "0 code=false\n1 code=false\n"
+                          "2 code=false\n3 code=true\n"));
+}
+
+static void test_match_is_updated_before_the_handler(void) {
+    /* The handler already sees that the input so far is "ab". */
+    CHECK(ends_with("machine t\n"
+                    "match m /ab/\n"
+                    "reg x : 0..3 = 0\n"
+                    "on b { if m { x = 1 } else { x = 2 } }\n",
+                    "ab", (int[]){1, 1}));
+    CHECK(ends_with("machine t\n"
+                    "match m /ab/\n"
+                    "reg x : 0..3 = 0\n"
+                    "on b { if m { x = 1 } else { x = 2 } }\n",
+                    "b", (int[]){0, 2}));
+}
+
+static void test_match_is_updated_without_a_handler(void) {
+    const char *source = "machine t\nmatch m /a+/\n";
+    CHECK(ends_with(source, "a", (int[]){1}));
+    CHECK(ends_with(source, "aa", (int[]){1}));
+    CHECK(ends_with(source, "ab", (int[]){0}));
+}
+
+static void test_match_can_be_true_before_any_input(void) {
+    CHECK(ends_with("machine t\nmatch m /a*/\n", "", (int[]){1}));
+    CHECK(ends_with("machine t\nmatch m /a+/\n", "", (int[]){0}));
+}
+
+static void test_several_match_registers(void) {
+    /* Registers between them must not mix up which value belongs to which. */
+    const char *source = "machine t\n"
+                         "reg x : 0..9 = 7\n"
+                         "match first /a.*/\n"
+                         "reg y : 0..9 = 8\n"
+                         "match last /.*b/\n";
+    CHECK(ends_with(source, "", (int[]){7, 0, 8, 0}));
+    CHECK(ends_with(source, "a", (int[]){7, 1, 8, 0}));
+    CHECK(ends_with(source, "ab", (int[]){7, 1, 8, 1}));
+    CHECK(ends_with(source, "b", (int[]){7, 0, 8, 1}));
+}
+
+static void test_match_any_uses_only_the_alphabet(void) {
+    /* x and y are the only letters, so "." adds no others. */
+    CHECK(has_transitions("machine t\nmatch m /./\non x { }\nrun \"y\"\n",
+                          "0:x>1 0:y>1 1:x>2 1:y>2 2:x>2 2:y>2 "));
+}
+
+static void test_match_in_an_assert(void) {
+    CHECK(failed_assert_line("machine t\nmatch code /.*abc/\n"
+                             "run \"xxabc\"\nassert final code\n") == 0);
+    CHECK(failed_assert_line("machine t\nmatch code /.*abc/\n"
+                             "run \"xxabcx\"\nassert final code\n") == 4);
+}
+
+static void test_alphabet_includes_pattern_letters(void) {
+    CHECK(has_alphabet("machine t\nmatch m /(d|.)*b+/\non c { }\nrun \"a\"\n",
+                       "abcd"));
+}
+
 int main(void) {
     RUN_TEST(test_read_file_returns_file_contents);
     RUN_TEST(test_read_file_empty_file_returns_empty_string);
@@ -4107,6 +4186,15 @@ int main(void) {
     RUN_TEST(test_nfa_nested_repeats_finish);
     RUN_TEST(test_nfa_can_be_at_several_nodes);
     RUN_TEST(test_nfa_longest_pattern);
+
+    RUN_TEST(test_match_handout_example);
+    RUN_TEST(test_match_is_updated_before_the_handler);
+    RUN_TEST(test_match_is_updated_without_a_handler);
+    RUN_TEST(test_match_can_be_true_before_any_input);
+    RUN_TEST(test_several_match_registers);
+    RUN_TEST(test_match_any_uses_only_the_alphabet);
+    RUN_TEST(test_match_in_an_assert);
+    RUN_TEST(test_alphabet_includes_pattern_letters);
 
     
 

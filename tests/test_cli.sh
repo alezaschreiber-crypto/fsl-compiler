@@ -85,6 +85,13 @@ p
 c
 p
 p'
+check_source "match register" 0 "compiled machine 't'" \
+    'match code /.*ab/
+run "xab"
+assert final code'
+check_file "match in the map file" t.map '0 code=false
+1 code=false
+2 code=true'
 check_source "assert is true" 0 "compiled machine 't'" \
     'reg x : 0..3 = 0
 on a { x = x + 1 }
